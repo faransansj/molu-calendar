@@ -72,6 +72,9 @@ export async function deleteModelCaches({
       0,
       current.pathname.indexOf("/resolve/"),
     );
+    const filename = current.pathname.slice(
+      current.pathname.lastIndexOf("/") + 1,
+    );
     for (const request of await cache.keys()) {
       const candidate = new URL(request.url);
       const parts = candidate.pathname.slice(repository.length).split("/");
@@ -81,7 +84,7 @@ export async function deleteModelCaches({
         parts.length === 4 &&
         parts[1] === "resolve" &&
         parts[2] &&
-        parts[3] === `${model.id}.litertlm`
+        parts[3] === filename
       )
         await cache.delete(request);
     }

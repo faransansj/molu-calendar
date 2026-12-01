@@ -146,6 +146,7 @@ export function probeRow(
     messages: ConversationMessage[];
     memories: Reference[];
     excerpts: Reference[];
+    historyDays: number[];
     promptChars: number;
   },
   available: boolean,
@@ -156,6 +157,8 @@ export function probeRow(
     plan.messages,
     plan.memories,
     plan.excerpts,
+    "litert",
+    plan.historyDays,
   );
   assert(messages);
   const source = sourceText(fact);

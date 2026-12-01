@@ -37,7 +37,8 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
-    "@litert-lm/core": "0.17.1"
+    "@litert-lm/core": "0.17.1",
+    "@wllama/wllama": "2.3.7"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",

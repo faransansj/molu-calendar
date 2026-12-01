@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatTranscript } from "./transcript.ts";
 import type { Reference } from "./types.ts";
+import type { EngineKind } from "../ai/models.ts";
 import {
   MESSAGE_SCAN_LIMIT,
   QUERY_MAX_LENGTH,
@@ -20,6 +21,7 @@ export async function planChatPrompt(
   history: ChatMessage[],
   currentId: string,
   signal?: AbortSignal,
+  engine: EngineKind = "litert",
 ) {
   signal?.throwIfAborted();
   if (!momoSupportsAI(roomId)) throw new Error("지원하지 않는 AI 캐릭터예요.");
@@ -73,6 +75,7 @@ export async function planChatPrompt(
   const excerpts = selectExcerpts(hits, { currentId, recentIds, excludedIds });
   const plan = momoPromptPlan({
     history,
+    engine,
     text,
     characterId: roomId,
     excludedIds,

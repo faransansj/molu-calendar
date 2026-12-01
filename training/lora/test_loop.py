@@ -99,13 +99,13 @@ class ComparisonResumeTest(unittest.TestCase):
         self.partial = self.root / 'comparison.jsonl.partial'
         self.config = {'base_model': 'test', 'revision': 'pinned', 'seed': 42, 'max_new_tokens': 10}
         self.answer = {'text': '응답', 'tokens': 2, 'hit_token_limit': False, 'seconds': 0.1}
-        self.cases = [{'id': key, 'kind': 'probe', 'messages': [
+        self.cases = [{'id': key, 'kind': 'probe', 'seed': 42, 'messages': [
             {'role': 'system', 'content': 'card'}, {'role': 'user', 'content': key},
         ]} for key in ('first', 'second')]
 
     def row(self, index, identity='run'):
         case = self.cases[index]
-        return {**case, 'messages': case['messages'][1:], 'run_sha256': identity, 'seed': 42,
+        return {**case, 'messages': case['messages'][1:], 'run_sha256': identity,
                 'device': 'mps', 'base': self.answer, 'lora': self.answer}
 
     def line(self, row):
@@ -178,17 +178,20 @@ class ReportTest(unittest.TestCase):
             record = {'status': 'completed', 'adapter_verified': {'finite': True, 'updated': True},
                       'artifacts': {name: sha256(root / name) for name in ('eval.jsonl', 'probes.json')},
                       'base_evaluation': {'eval_loss': 1.0}, 'evaluation': {'eval_loss': 0.9},
+                      'fingerprint': {'config': {'compare_samples': 2}},
                       'card': {'id': 'Yuuka'}, 'gpu': {'device': 'test'}}
             write_json(root / 'run.json', record)
             answer = {'text': '안녕하세요, 선생님.', 'hit_token_limit': False}
-            rows = [{'id': key, 'kind': kind, 'run_sha256': sha256(root / 'run.json'), 'base': answer, 'lora': answer}
-                    for key, kind in [('held', 'heldout'), ('greeting', 'probe')]]
+            rows = [{'id': key, 'kind': kind, 'seed': seed, 'run_sha256': sha256(root / 'run.json'),
+                     'base': answer, 'lora': answer}
+                    for key, kind in [('held', 'heldout'), ('greeting', 'probe')] for seed in (42, 43)]
             path = root / 'comparison.jsonl'
             path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
             result = inspect_run(root)
             self.assertTrue(result['screen_pass'])
             self.assertEqual(result['quality_status'], 'needs_semantic_review')
-            path.write_text(json.dumps(rows[0]) + '\n')
+            # Every case needs every seeded sample, not just one draw per case.
+            path.write_text(''.join(json.dumps(r) + '\n' for r in rows[::2]))
             with self.assertRaisesRegex(ValueError, 'incomplete'):
                 inspect_run(root)
 

@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import type { ChatTranscript } from "../lib/chat/transcript.ts";
 import { BUNDLE_MAX_BYTES } from "../lib/chat/store.ts";
 import { momoSupportsAI } from "../lib/chat/prompt.ts";
-import { MODEL, useLocalAI } from "../hooks/useLocalAI.ts";
+import { useLocalAI } from "../hooks/useLocalAI.ts";
+import { MODELS } from "../lib/ai/models.ts";
 import { cx } from "../lib/cx.ts";
 import type { Student } from "../lib/chat/students.ts";
 import { sitePath } from "../lib/urls.ts";
@@ -11,6 +12,7 @@ import { Icon } from "./Icon.tsx";
 import {
   ConfirmButton,
   Notice,
+  field,
   primaryButton,
   quietButton,
   smallButton,
@@ -82,13 +84,15 @@ function AISection({ students }: { students: Student[] }) {
         setError(cause instanceof Error ? cause.message : String(cause));
     });
   };
+  const { model } = ai;
+  const canLoad = model.engine === "wllama" || !!navigator.gpu;
   const status = ai.ready
     ? "준비됨 · 이 탭에서 바로 답장해요"
     : ai.loading
       ? ai.notice || "준비 중…"
       : ai.cached
-        ? "받아 둔 모델이 있어요 · 첫 답장 때 자동으로 불러와요"
-        : `${mib(MODEL.bytes)} · 한 번만 받으면 돼요`;
+        ? "모델 파일 저장됨 · 아직 불러오지 않았어요"
+        : `${mib(model.bytes)} · 한 번만 받으면 돼요`;
 
   return (
     <section aria-labelledby="ai-settings">
@@ -126,13 +130,34 @@ function AISection({ students }: { students: Student[] }) {
             </span>
           </div>
         )}
+        <Row
+          title={<label htmlFor="ai-model">답장 모델</label>}
+          detail="Firefox에서는 WebGPU 설정을 바꾸지 않아도 CPU 모델로 답장할 수 있어요."
+        >
+          <select
+            id="ai-model"
+            className={field}
+            value={model.id}
+            disabled={ai.busy}
+            onChange={(event) => {
+              setError("");
+              ai.selectModel(event.target.value);
+            }}
+          >
+            {MODELS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.engine === "wllama" ? "CPU" : "WebGPU"}
+              </option>
+            ))}
+          </select>
+        </Row>
         <div className="flex flex-col gap-2.5 px-3.5 py-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-blue [&_.icon]:size-[18px]">
               <Icon name={ai.ready ? "check" : "download"} />
             </span>
             <div className="flex min-w-[min(100%,200px)] flex-1 flex-col gap-0.5">
-              <strong className="text-md text-ink">{MODEL.name}</strong>
+              <strong className="text-md text-ink">{model.name}</strong>
               <span
                 className={cx(
                   "text-xs/[1.55] wrap-anywhere",
@@ -153,12 +178,15 @@ function AISection({ students }: { students: Student[] }) {
                 중단
               </button>
             ) : (
-              !ai.ready && (
+              !ai.ready &&
+              (!ai.cached || canLoad) && (
                 <button
                   type="button"
                   className={cx(primaryButton, smallButton)}
                   disabled={ai.busy}
-                  onClick={() => run(() => ai.prepare("download"))}
+                  onClick={() =>
+                    run(() => ai.prepare(ai.cached ? "cache-only" : "download"))
+                  }
                 >
                   <Icon name={ai.cached ? "sparkle" : "download"} />
                   {ai.cached ? "지금 불러오기" : "모델 받기"}
@@ -167,7 +195,7 @@ function AISection({ students }: { students: Student[] }) {
             )}
           </div>
           {ai.loading && (
-            <Meter value={ai.progress} label={`${MODEL.name} 준비`} />
+            <Meter value={ai.progress} label={`${model.name} 준비`} />
           )}
         </div>
       </div>
@@ -176,16 +204,22 @@ function AISection({ students }: { students: Student[] }) {
           {error}
         </Notice>
       )}
+      {!canLoad && (
+        <p className="mt-2.5 text-xs/[1.65] text-muted">
+          이 브라우저에서는 WebGPU 모델을 실행할 수 없어요. 답장 모델을 CPU로
+          바꿔 주세요. 저장된 WebGPU 모델은 직접 삭제하기 전까지 남아요.
+        </p>
+      )}
       <p className="mt-2.5 text-xs/[1.65] text-muted">
-        대화는 서버로 보내지 않고 이 기기에서 처리돼요. WebGPU를 지원하는 최신
-        Chrome·Edge가 필요하고, 탭을 숨기면 메모리를 비우기 위해 모델을 내려
-        놓아요. 답장은 대화 기록에 저장되지만, 따로 기억하기를 눌러야 저장된
-        기억에 추가돼요.
+        모델마다 처음 한 번은 파일을 따로 받아야 해요. 대화는 서버로 보내지
+        않아요. 탭을 숨기면 모델을 메모리에서 내려놓지만 저장한 파일은 남아요.
+        답장은 대화 기록에 저장되지만, 따로 기억하기를 눌러야 저장된 기억에
+        추가돼요.
       </p>
       {(ai.cached || ai.cacheWriteFailed) && !ai.loading && (
         <ConfirmButton
           className="mt-2.5"
-          confirm={`받아 둔 ${MODEL.name}를 지울까요?`}
+          confirm={`받아 둔 ${model.name}를 지울까요?`}
           disabled={ai.busy}
           onConfirm={() => run(ai.remove)}
         >

@@ -1,40 +1,306 @@
 {
-  "version": 1,
+  "version": 3,
   "source": "https://github.com/feilongproject/ba-data/blob/JP/DB/AcademyMessangerExcelTable.json",
   "table_sha256": "621641ecab98788f786559b1a19976c9eb5ab74a4f1c5aabb092eb93b9bb0cb0",
-  "persona_sha256": "845162049330bd1f2057ff6054dbcf93c3c2a5d789928103989fea1ff890b463",
+  "story_source": "https://github.com/feilongproject/ba-data/blob/0931751dfbf19c9523c6da09fe44baccb52fde04/DB/ScenarioScriptExcelTable.json",
+  "story_table_sha256": "12e1d96ae599543dbcadb8a5382d03c810b7f6f50b47c79cff85253ae3774b18",
+  "persona_sha256": "afebf47926a76673b8d7a6c6f276e48d2480abf5e827b31348acaa1ca3ac1b7b",
   "seed": 42,
+  "options": {
+    "story_ratio": null,
+    "refusals_sha256": null
+  },
   "characters": {
     "Yuuka": {
       "name": "유우카",
       "character_id": 13010,
-      "train": 21,
+      "train": 59,
       "eval": 2,
+      "momotalk_train": 15,
+      "story_train": 44,
+      "story_available": 44,
+      "synthetic_train": 0,
       "train_episodes": [
         "Yuuka:130100010",
         "Yuuka:130100200",
         "Yuuka:130100270",
         "Yuuka:130100330",
-        "Yuuka:130100380"
+        "Yuuka:130100380",
+        "Yuuka:story:10009055",
+        "Yuuka:story:10015005",
+        "Yuuka:story:10015075",
+        "Yuuka:story:1010802",
+        "Yuuka:story:11000",
+        "Yuuka:story:1301001",
+        "Yuuka:story:1301005",
+        "Yuuka:story:1301006",
+        "Yuuka:story:1301008",
+        "Yuuka:story:1301020",
+        "Yuuka:story:22120",
+        "Yuuka:story:22230",
+        "Yuuka:story:80000018",
+        "Yuuka:story:90001310",
+        "Yuuka:story:90002250"
       ],
       "eval_episodes": [
         "Yuuka:130100150"
       ],
       "rejected": [],
-      "duplicate_filtered": 0,
+      "story_rejected": [
+        {
+          "id": "Yuuka:story:11000:158:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:21020:5562:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:21020:5596:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:22120:30687:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:22120:30687:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:22120:30697:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:22120:30711:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:1010802:214084:0",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "Yuuka:story:1010802:214100:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:1301003:130663:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301003:130663:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301003:130663:3",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301003:130670:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301003:130675:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301003:130682:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301005:130709:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301006:130745:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301006:130761:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:1301006:130763:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301008:130805:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:1301020:130836:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:1301020:130839:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301020:130852:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:1301020:130868:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:10005010:266105:3",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10005010:266105:4",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10005065:267302:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10005065:267302:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10015005:283731:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:10015005:283772:3",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10015005:283772:4",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10015005:283780:5",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10015005:283780:6",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10015075:285304:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:10040010:376742:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:10040010:376742:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:80000018:299372:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:80000018:299372:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:80000018:299391:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90001300:318990:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90001310:319007:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90001310:319015:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90001310:319036:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329611:7",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329611:8",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329700:17",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329700:18",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329710:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329723:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329729:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Yuuka:story:90002250:329740:0",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "Yuuka:story:90002250:329755:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Yuuka:story:90002250:329761:0",
+          "reason": "longer_than_momotalk_rule"
+        }
+      ],
+      "eval_overlap_filtered": 0,
+      "duplicate_reply_filtered": 19,
       "branch_cap_hit": []
     },
     "CH0069": {
       "name": "미카",
       "character_id": 10122,
-      "train": 13,
+      "train": 93,
       "eval": 1,
+      "momotalk_train": 12,
+      "story_train": 81,
+      "story_available": 81,
+      "synthetic_train": 0,
       "train_episodes": [
         "CH0069:101220010",
         "CH0069:101220180",
         "CH0069:101220350",
         "CH0069:101220490",
-        "CH0069:101220550"
+        "CH0069:101220550",
+        "CH0069:story:10046010",
+        "CH0069:story:10046040",
+        "CH0069:story:10046050",
+        "CH0069:story:10046090",
+        "CH0069:story:10050020",
+        "CH0069:story:1005902",
+        "CH0069:story:1005905",
+        "CH0069:story:1005906",
+        "CH0069:story:1012202",
+        "CH0069:story:1012203",
+        "CH0069:story:1012205",
+        "CH0069:story:1012206",
+        "CH0069:story:1012208",
+        "CH0069:story:1012209",
+        "CH0069:story:31030",
+        "CH0069:story:31160",
+        "CH0069:story:31170",
+        "CH0069:story:32010",
+        "CH0069:story:34150",
+        "CH0069:story:34155",
+        "CH0069:story:34210",
+        "CH0069:story:80000115"
       ],
       "eval_episodes": [
         "CH0069:101220290"
@@ -49,35 +315,441 @@
           "reason": "broken_jamo_or_special_token"
         }
       ],
-      "duplicate_filtered": 0,
+      "story_rejected": [
+        {
+          "id": "CH0069:story:31030:9001:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31030:9014:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31030:9095:0",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "CH0069:story:31030:9101:0",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "CH0069:story:31170:10801:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10815:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10820:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10823:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10830:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10837:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10849:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10854:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:31170:10881:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10903:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10909:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10966:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10972:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10981:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10991:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:10998:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:11085:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:11091:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32010:11111:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13789:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13807:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13822:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13846:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13850:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32170:13854:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:32185:13968:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:34110:24583:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:34170:25512:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005902:176803:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005902:176983:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005905:177111:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005906:177345:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005906:177520:3",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1005906:177520:4",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012202:227167:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012202:227181:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012202:227187:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012203:227262:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012203:227270:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012203:227299:5",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012203:227299:6",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012205:227345:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012205:227387:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012206:227415:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012206:227442:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012206:227487:7",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012206:227487:8",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012208:227565:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012208:227565:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012208:227595:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:1012208:227621:3",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "CH0069:story:1012208:227621:4",
+          "reason": "broken_or_non_korean"
+        },
+        {
+          "id": "CH0069:story:1012209:227788:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10046010:389381:3",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10046010:389381:4",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10046030:390457:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10046040:390515:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10046040:390515:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:10050020:400679:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "CH0069:story:80000115:306447:0",
+          "reason": "longer_than_momotalk_rule"
+        }
+      ],
+      "eval_overlap_filtered": 0,
+      "duplicate_reply_filtered": 16,
       "branch_cap_hit": []
     },
     "Aris": {
       "name": "아리스",
       "character_id": 10015,
-      "train": 18,
+      "train": 59,
       "eval": 4,
+      "momotalk_train": 8,
+      "story_train": 51,
+      "story_available": 51,
+      "synthetic_train": 0,
       "train_episodes": [
         "Aris:1001500010",
         "Aris:1001500080",
         "Aris:1001500190",
-        "Aris:1001500410"
+        "Aris:1001500410",
+        "Aris:story:1001502",
+        "Aris:story:1001503",
+        "Aris:story:1001505",
+        "Aris:story:1001506",
+        "Aris:story:1001508",
+        "Aris:story:1001515",
+        "Aris:story:10023010",
+        "Aris:story:103090",
+        "Aris:story:21100",
+        "Aris:story:22020",
+        "Aris:story:22030",
+        "Aris:story:22040",
+        "Aris:story:22050",
+        "Aris:story:22080",
+        "Aris:story:22250",
+        "Aris:story:80000020"
       ],
       "eval_episodes": [
         "Aris:1001500320"
       ],
       "rejected": [],
-      "duplicate_filtered": 0,
+      "story_rejected": [
+        {
+          "id": "Aris:story:22020:28132:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:22030:28511:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:22030:28528:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:22030:28530:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:22050:29147:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:22050:29163:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:1001502:142263:1",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:1001502:142263:2",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:1001502:142280:9",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001502:142280:10",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001503:142313:5",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001503:142313:6",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001503:142319:7",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001503:142319:8",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001503:142356:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:1001506:142448:7",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001506:142448:8",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001506:142472:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142545:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142551:1",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142551:2",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142669:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142675:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142680:5",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142680:6",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142687:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142692:0",
+          "reason": "not_polite_to_teacher"
+        },
+        {
+          "id": "Aris:story:1001515:142701:7",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142701:8",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:1001515:142728:0",
+          "reason": "longer_than_momotalk_rule"
+        },
+        {
+          "id": "Aris:story:80000020:299469:0",
+          "reason": "longer_than_momotalk_rule"
+        }
+      ],
+      "eval_overlap_filtered": 0,
+      "duplicate_reply_filtered": 24,
       "branch_cap_hit": []
     }
   },
   "files": {
-    "cards.json": "f39361c347cf5f978c5112d5ab914fdc7c3682e4722deeae0e012a7d3fe2021a",
-    "Yuuka.train.jsonl": "a979e35bea115c3066ad296ed8fe0db337325c4bf1e07725bd44621f9c7cd5f0",
-    "Yuuka.eval.jsonl": "86b06297dae0b3df775a6da38a2f31fc4f52b3788992dc9cd71d7d1ed2b6ed4e",
-    "CH0069.train.jsonl": "7846852bbd8dc12e51e7f5a6d8735ec81537021d665697dbb528ede81244f396",
-    "CH0069.eval.jsonl": "840e3f81d509d06fed32c00f820d6df1f5b70d38b3c6cfe7d9ed2ba18f6b49f7",
-    "Aris.train.jsonl": "d2d541fd8e0f1103c1ddc8289efc598d47f62d807039f72a83c72aead4fe521b",
-    "Aris.eval.jsonl": "69328d8552ce5963a0ebbe3e3929c30171b1f3af7fafa3aeaf90a8264d702d31"
+    "cards.json": "a3595023b719af00159a599dda49658a2499190d540d472f6d2e3768c9d38353",
+    "Yuuka.train.jsonl": "fe9f5963eb5cc40259347edb045b2477eee0e7710e5b751dbcaf20b03c3f298b",
+    "Yuuka.eval.jsonl": "f7d4c41ace93eec087cdd32caf67fd99b64f2c2030e60f27617c4eeb9336dff2",
+    "CH0069.train.jsonl": "75949510f88fd27d10bc63602a951ab69e40866db63ccc9561845f288f23063f",
+    "CH0069.eval.jsonl": "983a9a34a5373f4ebecd88f061b1f466e90113372bb88d1931775422e4c9a07f",
+    "Aris.train.jsonl": "13572671efc7e904095b5036fa4dd0bb676334b5d4571d96e8a3855d2ee8f672",
+    "Aris.eval.jsonl": "7979333a9759b96d25245f4467b2c8f6fa97926f859ce78875f3999e7df08a6e"
   }
 }

@@ -1,6 +1,7 @@
 import {
   MODEL_CATALOG_VERSION,
   DEFAULT_MODEL_ID,
+  CPU_MODEL_ID,
   modelById,
   errorWithCode,
 } from "./models.ts";
@@ -55,7 +56,9 @@ export class LocalAISession extends EventTarget {
         typeof settings.modelId === "string" &&
         modelById(settings.modelId)
           ? settings.modelId
-          : DEFAULT_MODEL_ID,
+          : /Firefox\//.test(globalThis.navigator?.userAgent ?? "")
+            ? CPU_MODEL_ID
+            : DEFAULT_MODEL_ID,
       catalogVersion: MODEL_CATALOG_VERSION,
     };
   }
@@ -73,6 +76,18 @@ export class LocalAISession extends EventTarget {
   }
   get ready() {
     return this.loaded === this.modelId;
+  }
+  selectModel(modelId: string) {
+    if (this.busy || !modelById(modelId) || this.modelId === modelId) return;
+    this.client.stop();
+    this.settings.modelId = modelId;
+    this.notice = "";
+    try {
+      this.storage?.setItem(AI_SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Selection still applies to this tab when preferences aren't writable.
+    }
+    this.notify();
   }
   notify() {
     this.dispatchEvent(new Event("change"));

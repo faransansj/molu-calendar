@@ -21,6 +21,7 @@ export type LoadMode = "cache-only" | "download";
 export interface WorkerPayloads {
   cache: object;
   delete: { modelId: string };
+  download: { modelId: string };
   load: { modelId: string; mode: LoadMode };
   generate: {
     messages: ConversationMessage[];
@@ -28,6 +29,7 @@ export interface WorkerPayloads {
     characterId?: string;
     memories?: Reference[];
     excerpts?: QuoteReference[];
+    historyDays?: number[];
   };
 }
 export interface CacheResult {
@@ -44,6 +46,7 @@ export interface GenerationResult {
 export interface WorkerResults {
   cache: CacheResult;
   delete: CacheResult;
+  download: null;
   load: { loadMs: number };
   generate: GenerationResult;
 }
@@ -61,6 +64,11 @@ const sharedRequests = [
   z.object({ id: requestId, action: z.literal("cache") }),
   z.object({
     id: requestId,
+    action: z.literal("download"),
+    modelId: z.string(),
+  }),
+  z.object({
+    id: requestId,
     action: z.literal("delete"),
     modelId: z.string(),
   }),
@@ -71,7 +79,7 @@ const loadRequest = z.object({
   modelId: z.string(),
   mode: z.enum(["cache-only", "download"]),
 });
-const generateRequest = z.object({
+const generateFields = z.object({
   id: requestId,
   action: z.literal("generate"),
   messages: z
@@ -89,6 +97,22 @@ const generateRequest = z.object({
   characterId: z.string().optional(),
   memories: memoriesSchema.optional(),
   excerpts: excerptsSchema.optional(),
+  // KST days before the question for each history exchange, oldest first.
+  historyDays: z
+    .array(z.number().int().min(0).max(100_000))
+    .max(MOMO_HISTORY_TURNS)
+    .optional(),
+});
+// Zod 4 cannot extend a refined object, so both variants refine the same base.
+const historyDaysMatch = ({
+  messages,
+  historyDays,
+}: {
+  messages: unknown[];
+  historyDays?: number[] | undefined;
+}) => !historyDays || historyDays.length === (messages.length - 1) / 2;
+const generateRequest = generateFields.refine(historyDaysMatch, {
+  path: ["historyDays"],
 });
 const requestSchema = z.discriminatedUnion("action", [
   ...sharedRequests,
@@ -98,10 +122,12 @@ const requestSchema = z.discriminatedUnion("action", [
 const unversionedRequestSchema = z.discriminatedUnion("action", [
   ...sharedRequests,
   loadRequest.extend({ mode: loadRequest.shape.mode.default("download") }),
-  generateRequest.extend({
-    memories: legacyMemoriesSchema.optional(),
-    excerpts: legacyExcerptsSchema.optional(),
-  }),
+  generateFields
+    .extend({
+      memories: legacyMemoriesSchema.optional(),
+      excerpts: legacyExcerptsSchema.optional(),
+    })
+    .refine(historyDaysMatch, { path: ["historyDays"] }),
 ]);
 export type WorkerRequest = z.output<typeof unversionedRequestSchema>;
 export function parseWorkerRequest(
@@ -143,6 +169,7 @@ const cacheResultSchema = z.object({
 const resultSchemas = {
   cache: cacheResultSchema,
   delete: cacheResultSchema,
+  download: z.null(),
   load: z.object({ loadMs: z.number() }),
   generate: z.object({
     text: z.string(),

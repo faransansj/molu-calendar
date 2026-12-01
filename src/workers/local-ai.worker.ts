@@ -1,3 +1,4 @@
+import type { Wllama } from "@wllama/wllama/esm/index.js";
 import {
   Engine as LiteRTEngine,
   Backend,
@@ -13,7 +14,8 @@ import {
   chatMessagesWithReferences,
   referenceChars,
 } from "../lib/ai/persona.ts";
-import { inspectEnvironment } from "../lib/ai/client.ts";
+import { cpuRuntimeReason, inspectEnvironment } from "../lib/ai/client.ts";
+import { generateCpuReply, loadCpuModel } from "./cpu-inference.ts";
 import {
   inspectModelCaches,
   deleteModelCaches,
@@ -37,13 +39,17 @@ declare const self: DedicatedWorkerGlobalScope & {
 
 const unversioned = !new URL(self.location.href).searchParams.has("protocol");
 
-let engine: LiteRTEngine | null = null;
+let engine:
+  | { kind: "litert"; runtime: LiteRTEngine }
+  | { kind: "wllama"; runtime: Wllama }
+  | null = null;
 let loaded: string | null = null;
 let liteRuntime:
   Awaited<ReturnType<typeof getOrLoadGlobalLiteRtLm>> | undefined;
 
 async function unload() {
-  await engine?.delete();
+  if (engine?.kind === "wllama") await engine.runtime.exit();
+  else await engine?.runtime.delete();
   engine = null;
   loaded = null;
 }
@@ -71,6 +77,13 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
     else if (data.action === "delete") {
       if (loaded === modelId) await unload();
       result = await deleteModelCaches({ modelId: data.modelId });
+    } else if (data.action === "download") {
+      const model = modelById(data.modelId);
+      if (!model) throw new Error("지원하지 않는 모델입니다.");
+      const stream = await loadModelStream(model, emit, { mode: "download" });
+      // The write and cache readback have finished. No engine consumes this reader.
+      await stream.cancel();
+      result = null;
     } else if (data.action === "load") {
       const model = modelById(modelId);
       if (!model) throw new Error("지원하지 않는 모델입니다.");
@@ -80,19 +93,49 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
         data.mode === "cache-only"
           ? await loadModelStream(model, emit, { mode: "cache-only" })
           : null;
-      // The Worker's adapter may differ from the page's adapter. Check the selected engine only.
-      const environment = await inspectEnvironment();
-      const runtime = environment.engines[model.engine];
-      if (!runtime?.supported)
-        throw errorWithCode(
-          "webgpu_unsupported",
-          runtime?.reason ??
-            environment.reason ??
-            "WebGPU 실행 환경을 확인해 주세요.",
-        );
+      if (model.engine === "wllama") {
+        const reason = cpuRuntimeReason();
+        if (reason) throw errorWithCode("wasm_unsupported", reason);
+      } else {
+        // The Worker's adapter may differ from the page's adapter.
+        const environment = await inspectEnvironment();
+        const runtime = environment.engines.litert;
+        if (!runtime?.supported)
+          throw errorWithCode(
+            "webgpu_unsupported",
+            runtime?.reason ??
+              environment.reason ??
+              "WebGPU 실행 환경을 확인해 주세요.",
+          );
+      }
       await unload();
       const started = performance.now();
-      {
+      const openStream = () =>
+        cachedStream ??
+        loadModelStream(
+          model,
+          (event, value = {}) =>
+            emit(
+              event,
+              event === "progress" &&
+                typeof value.progress === "number" &&
+                Number.isFinite(value.progress)
+                ? { ...value, progress: 0.1 + value.progress * 0.8 }
+                : value,
+            ),
+          { mode: data.mode },
+        );
+      if (model.engine === "wllama") {
+        const stream = await openStream();
+        emit("progress", {
+          progress: 0.95,
+          text: "캐시에서 CPU 모델 준비 중",
+        });
+        engine = {
+          kind: "wllama",
+          runtime: await loadCpuModel(stream, model.bytes),
+        };
+      } else {
         emit("progress", {
           progress: 0.02,
           text: "LiteRT-LM 실행 파일·WebGPU 초기화 중",
@@ -107,31 +150,20 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
           liteRuntime = await getOrLoadGlobalLiteRtLm(assetURL);
         }
         await liteRuntime.setupDefaultWebGpuDevice();
-        const stream =
-          cachedStream ??
-          (await loadModelStream(
-            model,
-            (event, value = {}) =>
-              emit(
-                event,
-                event === "progress" &&
-                  typeof value.progress === "number" &&
-                  Number.isFinite(value.progress)
-                  ? { ...value, progress: 0.1 + value.progress * 0.8 }
-                  : value,
-              ),
-            { mode: data.mode },
-          ));
+        const stream = await openStream();
         emit("progress", {
           progress: 0.95,
           text: "캐시에서 GPU로 모델 준비 중",
         });
-        engine = await LiteRTEngine.create({
-          model: stream,
-          backend: Backend.GPU_ARTISAN,
-          benchmarkEnabled: true,
-          mainExecutorSettings: { maxNumTokens: MODEL_CONTEXT },
-        });
+        engine = {
+          kind: "litert",
+          runtime: await LiteRTEngine.create({
+            model: stream,
+            backend: Backend.GPU_ARTISAN,
+            benchmarkEnabled: true,
+            mainExecutorSettings: { maxNumTokens: MODEL_CONTEXT },
+          }),
+        };
       }
       loaded = data.modelId;
       result = { loadMs: performance.now() - started };
@@ -140,7 +172,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
       const { messages, maxTokens } = data;
       // Only a built-in persona can become a system message, and its few-shot examples come from the dataset.
       // A client cannot supply its own system prompt or examples.
-      const { characterId, memories = [], excerpts = [] } = data;
+      const { characterId, memories = [], excerpts = [], historyDays } = data;
       const chatMessages =
         characterId === undefined
           ? messages
@@ -149,9 +181,11 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
               messages,
               memories,
               excerpts,
+              engine.kind,
+              historyDays,
             );
       if (!chatMessages) throw new Error("지원하지 않는 캐릭터입니다.");
-      const measurement = measurePrompt(chatMessages);
+      const measurement = measurePrompt(chatMessages, engine.kind);
       if (!measurement.fits)
         throw new Error("프롬프트가 모델의 입력 예산을 초과했습니다.");
       if (characterId !== undefined) {
@@ -163,7 +197,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
           ),
           memories: memories.length,
           excerpts: excerpts.length,
-          referenceChars: referenceChars(memories, excerpts),
+          referenceChars: referenceChars(memories, excerpts, historyDays),
           promptChars: measurement.promptChars,
         });
       }
@@ -178,9 +212,18 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
           ttftMs = performance.now() - started;
         if (text.trim()) emit("token", { text });
       };
-      emit("started");
-      {
-        const conversation = await engine.createConversation({
+      if (engine.kind === "wllama") {
+        ({ tokens, tokensPerSecond } = await generateCpuReply(
+          engine.runtime,
+          chatMessages,
+          maxTokens,
+          output,
+          (progress) =>
+            emit(progress === 1 ? "started" : "progress", { progress }),
+        ));
+      } else {
+        emit("started");
+        const conversation = await engine.runtime.createConversation({
           sessionConfig: {
             maxOutputTokens: maxTokens,
             samplerParams: { seed: 42, temperature: 0.6, p: 0.9 },

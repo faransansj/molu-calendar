@@ -91,15 +91,17 @@ def execute(args):
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
     scripts = ('run.py', 'report.py', 'loop.py', 'prepare.py', 'export_cards.ts', 'test_stack.py')
-    # Use the full-repo assembler when available; portable packs use their frozen data.
+    # An explicit --data dir (e.g. a prepare.py variant) is frozen as-is. Otherwise use the
+    # full-repo assembler when available; portable packs use their frozen data.
     source = HERE.parents[1] / 'public/resource/persona/characters.json'
-    regenerate = source.exists() and shutil.which('node') is not None
+    regenerate = args.data is None and source.exists() and shutil.which('node') is not None
+    data = (args.data or HERE / 'data').resolve()
     fingerprint = {
         'config': read_json(args.config), 'characters': args.characters, 'attempts': args.attempts,
         'device': args.device, 'qlora': args.qlora,
-        'files': {name: sha256(HERE / name) for name in (*scripts, 'uv.lock', 'probes.json', 'source.json')},
-        'input': sha256(source if regenerate else HERE / 'data/manifest.json'),
-        'data_mode': 'app_assembler' if regenerate else 'portable_snapshot',
+        'files': {name: sha256(HERE / name) for name in (*scripts, 'uv.lock', 'probes.json', 'source.json', 'story_source.json')},
+        'input': sha256(source if regenerate else data / 'manifest.json'),
+        'data_mode': 'app_assembler' if regenerate else 'prepared_dir' if args.data else 'portable_snapshot',
     }
     state_path = root / 'state.json'
     if args.resume:
@@ -121,16 +123,19 @@ def execute(args):
     write_json(state_path, state)
     deadline = time.monotonic() + args.minutes * 60
     python = sys.executable
+
+    def stage(key, command):
+        run_stage(key, command, root, state, deadline, args.stage_minutes * 60)
     try:
-        run_stage('device', [python, HERE / 'run.py', 'check', '--device', args.device], root, state, deadline)
-        run_stage('offline-stack', [python, HERE / 'test_stack.py'], root, state, deadline)
+        stage('device', [python, HERE / 'run.py', 'check', '--device', args.device])
+        stage('offline-stack', [python, HERE / 'test_stack.py'])
         if regenerate:
-            run_stage('prepare', [python, HERE / 'prepare.py', '--output', root / 'data'], root, state, deadline)
+            stage('prepare', [python, HERE / 'prepare.py', '--output', root / 'data'])
         elif not (root / 'data').exists():
-            shutil.copytree(HERE / 'data', root / 'data')
+            shutil.copytree(data, root / 'data')
         config_path = root / 'pilot.json'
         write_json(config_path, fingerprint['config'])
-        run_stage('validate', [python, HERE / 'run.py', 'validate', '--data', root / 'data', '--config', config_path], root, state, deadline)
+        stage('validate', [python, HERE / 'run.py', 'validate', '--data', root / 'data', '--config', config_path])
         for character in args.characters:
             existing = state['candidates'][character]
             for index in range(args.attempts):
@@ -146,9 +151,9 @@ def execute(args):
                 if training and training.get('status') != 'completed' and (path / 'run.json').exists():
                     # run.py selects and validates the exact checkpoint it passes to Trainer.
                     command.append('--resume')
-                run_stage(candidate + '-train', command, root, state, deadline)
-                run_stage(candidate + '-compare', [python, HERE / 'run.py', 'compare', '--run', path,
-                                                  '--device', args.device, '--resume'], root, state, deadline)
+                stage(candidate + '-train', command)
+                stage(candidate + '-compare', [python, HERE / 'run.py', 'compare', '--run', path,
+                                               '--device', args.device, '--resume'])
                 # Recheck evidence even when expensive stages were skipped on resume.
                 result = inspect_run(path)
                 write_json(path / 'report.json', result)
@@ -174,15 +179,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=HERE / 'runs' / 'auto')
     parser.add_argument('--config', type=Path, default=HERE / 'pilot.json')
+    parser.add_argument('--data', type=Path, help='Prepared data dir to freeze (default: regenerate or copy data/)')
     parser.add_argument('--characters', nargs='+', choices=('Yuuka', 'CH0069', 'Aris'), default=['Yuuka', 'CH0069'])
-    parser.add_argument('--device', choices=('auto', 'cuda', 'mps'), default='auto')
+    parser.add_argument('--device', choices=('auto', 'cuda', 'mps', 'cpu'), default='auto',
+                        help='auto = CUDA then MPS; cpu must be explicit')
     parser.add_argument('--attempts', type=int, choices=(1, 2), default=2)
-    parser.add_argument('--minutes', type=int, default=40, help='Wall-clock budget per invocation (1..120)')
+    parser.add_argument('--minutes', type=int, default=40, help='Wall-clock budget per invocation (1..1440)')
+    parser.add_argument('--stage-minutes', type=int, default=15, help='Budget per stage (1..1440); CPU needs hours')
     parser.add_argument('--qlora', action='store_true')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    if not 1 <= args.minutes <= 120 or len(set(args.characters)) != len(args.characters):
-        parser.error('Use 1..120 minutes and unique characters')
+    if (not 1 <= args.minutes <= 1440 or not 1 <= args.stage_minutes <= 1440
+            or len(set(args.characters)) != len(args.characters)):
+        parser.error('Use 1..1440 minutes and unique characters')
     (HERE / 'runs').mkdir(exist_ok=True)
     # Kernel lock releases on crash; never guess from stale PID files or run two GPU loops here.
     with (HERE / 'runs' / '.device.lock').open('a+') as lock:

@@ -2,3 +2,5 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
   - workerd
+patchedDependencies:
+  "@wllama/wllama@2.3.7": patches/@wllama__wllama@2.3.7.patch

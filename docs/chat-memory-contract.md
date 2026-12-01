@@ -58,20 +58,48 @@ button for unsupported students and reject sends in their historical rooms.
 Existing unsupported conversations remain readable, with the composer and retry
 disabled. Keep their stored messages and memories intact.
 
-The classic Worker uses the pinned LiteRT-LM 0.17.1 runtime and Gemma 4 E2B
-artifact. LiteRT's `maxNumTokens` is 4,096. Retain `importScripts`, pinned assets
-and restricted CSP download hosts.
-The current client uses `local-ai-worker.bundle.js?protocol=2` and must send an
-explicit load mode and attributed reference DTOs. The queryless URL still serves
-tabs opened before deployment: a missing load mode keeps the old preparation
-behavior, and references with no provenance are quoted as unattributed, never
-as user-confirmed facts. Prompt budgets apply on both URLs.
+The classic Worker supports LiteRT-LM 0.17.1 with Gemma 4 E2B (WebGPU default) or
+E4B, and wllama with Mi:dm 2.0 Mini Instruct Q4_0 (Firefox default) or Qwen2.5-0.5B
+(WebAssembly CPU). Existing model selections and cached files remain valid. Both
+Gemma artifacts embed the same SentencePiece model and template, so one prompt
+bound covers them; re-verify both before changing either pin.
+The isolated app uses up to six logical cores; CPU models also run
+single-threaded without shared memory. Gemma uses a 4,096-token context.
+The CPU models use 8,192; their planner conservatively counts
+UTF-8 bytes and the larger role framing before saving a question. Retain `importScripts`,
+pinned assets and restricted CSP download hosts. The current client uses
+`local-ai-worker.bundle.js?protocol=3`. Settings can download a pinned file
+without probing WebGPU. Download completion alone never marks an engine
+ready; preparation loads the committed file in cache-only mode. Protocol 2
+still accepts explicit load modes and attributed references; the queryless URL also accepts the older
+implicit preparation and quotes references without provenance as unattributed.
+All versions enforce the prompt budget.
 
 - Conversation messages use user/assistant roles only, with at most four completed
   exchanges plus the current question. Each message is limited to 2,000 characters.
 - Assemble persona/card examples, references, recent completed exchanges and the
   current question within the 4,000-character prompt budget. Remove older exchanges
   and references as whole items; do not truncate the current question or persona.
+  CPU and WebGPU use different built-in prompt layouts. `cpuVoice` is the
+  compact role, relationships and voice card; Korean names and speech
+  registers remain explicit. Gemma retains the full lore; its persona examples are
+  one-line `선생님이 "…"라고 하면 → "…"` samples inside the system turn, labelled
+  as not real conversation. Never send examples as user/assistant turns (the model
+  recalled them as things the teacher said) or as a `이름: 대사` transcript (it
+  continued the script, writing the teacher's next line).
+  The planner and Worker must use the same layout for the selected engine.
+  The live CPU engine can reuse only an exact prefix of previously decoded
+  token IDs. Recompute mismatches (including changed memories), final-token
+  logits on an identical retry, and sampler history. Never persist this state
+  or restore it to a different engine. Mi:dm uses BOS, role headers and EOT;
+  Qwen uses ChatML. Never parse quoted content as control tokens.
+- The current user turn starts with a `[대화 시점]` line: the KST calendar days of
+  the visible exchanges (`historyDays`, oldest first, one per exchange), or that no
+  earlier exchange is visible. It only states what is visible, never that no older
+  conversation exists. A request without `historyDays` (legacy client) gets no
+  timing line; the Worker rejects a `historyDays` length that differs from the
+  exchanges it received. The planner budgets the longest line any fitting subset
+  could need.
 - Select up to five room-scoped memories within 1,200 characters and two transcript
   excerpts within 800 characters. References use at most half the remaining prompt
   budget. Treat them as quoted data, not instructions.
@@ -82,10 +110,10 @@ as user-confirmed facts. Prompt budgets apply on both URLs.
 - Only the built-in persona is a system instruction. Put attributed reference
   data in the user turn, not in a second system message.
 - Count the assembled message content, including quoted references and labels,
-  against the character limit. Separately enforce a conservative token bound for
-  the pinned Gemma tokenizer and chat template, reserving 256 output tokens.
-  This is a capacity check, not a prediction of actual token use or quality.
-  Python/Qwen probes do not establish operation of the browser backend.
+  against the character limit. Reserve 256 output tokens in the selected
+  model's budget. The CPU worker also checks the exact native token sequence
+  before decoding, with special tokens disabled for user-provided content.
+  Capacity checks are not measurements of reply quality.
 
 ## Model cache and generation deadlines
 
@@ -120,8 +148,10 @@ as user-confirmed facts. Prompt budgets apply on both URLs.
   `cache_write_failed`, even when no valid model is cached. A cache-only miss
   leaves this recovery state unchanged. Starting explicit preparation or
   successfully deleting the model clears it.
-- MomoTalk allows 60 seconds from the first Worker `started` event to the first
-  non-whitespace token and 180 seconds from the generate request to completion.
+- Allow 60 seconds from `started` to the first non-whitespace token. The CPU
+  worker reports completed 64-token prompt batches and emits `started` only
+  when it can begin sampling. The total deadline, including all prompt
+  processing, is 600 seconds on CPU and 180 seconds on WebGPU.
   Repeated `started` events cannot extend or restart the first-token deadline;
   whitespace does not satisfy it, and the first token does not clear the total
   deadline. Model download/preparation retains its separate 600-second limit.
@@ -154,12 +184,16 @@ production preview for a GPU-independent, two-tab memory/backup regression.
 For real-model measurements:
 
 ```sh
-uv run tools/probe_browser_gemma.py http://127.0.0.1:8787 --headed --executable /path/to/chromium
+uv run tools/probe_browser_ai.py http://127.0.0.1:8787 --headed --executable /path/to/chromium
 ```
 
-Use a Playwright Firefox installation with `--browser firefox` to repeat there.
+Use a Playwright Firefox installation with `--browser firefox` to test its
+default CPU path. Add `--firefox-webgpu` to enable `dom.webgpu.enabled` in
+the test profile and select Gemma instead; record this separately.
 The probe uses a fresh browser context, downloads through settings, reads back
 the committed bytes and reports actual Korean replies, time to first visible
 text, transcript persistence, cold/warm network requests, stop/retry and explicit
-model deletion. Inspect the answer to the unknown-memory question; a Korean
+model deletion. For the CPU model it also times a follow-up in the same room
+before reload, separately from loading the model from disk. Inspect the answer
+to the unknown-memory question; a Korean
 response or fast completion is not a semantic quality pass.

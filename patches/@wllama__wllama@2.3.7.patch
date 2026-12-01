@@ -1,0 +1,150 @@
+diff --git a/esm/index.js b/esm/index.js
+index d4dad9eebec035d24e7f92134af4e90703c11ae0..17a1b1382b89fc9ee583f536985c0bf9cebb9d12 100644
+--- a/esm/index.js
++++ b/esm/index.js
+@@ -1319,7 +1319,7 @@ var sortFileByShard = (blobs) => {
+     });
+   }
+ };
+-var absoluteUrl = (relativePath) => new URL(relativePath, document.baseURI).href;
++var absoluteUrl = (relativePath) => new URL(relativePath, self.location.href).href;
+ var sumArr = (arr) => arr.reduce((prev, curr) => prev + curr, 0);
+ var isString = (value) => !!(value == null ? void 0 : value.startsWith);
+ var isSupportMultiThread = () => ((e) => __async(void 0, null, function* () {
+@@ -1521,23 +1521,12 @@ var ProxyToWorker = class {
+       if (!this.pathConfig["wllama.wasm"]) {
+         throw new Error('"single-thread/wllama.wasm" is missing from pathConfig');
+       }
+-      let moduleCode = this.multiThread ? WLLAMA_MULTI_THREAD_CODE : WLLAMA_SINGLE_THREAD_CODE;
+-      let mainModuleCode = moduleCode.replace("var Module", "var ___Module");
+-      const runOptions = {
+-        pathConfig: this.pathConfig,
+-        nbThread: this.nbThread
+-      };
+-      const completeCode = [
+-        `const RUN_OPTIONS = ${JSON.stringify(runOptions)};`,
+-        `function wModuleInit() { ${mainModuleCode}; return Module; }`,
+-        LLAMA_CPP_WORKER_CODE
+-      ].join(";\n\n");
+-      this.worker = createWorker(completeCode);
++      this.worker = new Worker(new URL("inference-worker.js", this.pathConfig["wllama.wasm"]));
+       this.worker.onmessage = this.onRecvMsg.bind(this);
+-      this.worker.onerror = this.logger.error;
++      this.worker.onerror = (event) => this.abort(event.message);
+       const res = yield this.pushTask({
+         verb: "module.init",
+-        args: [new Blob([moduleCode], { type: "text/javascript" })],
++        args: [],
+         callbackId: this.taskId++
+       });
+       const nativeFiles = [];
+@@ -1578,15 +1567,9 @@ var ProxyToWorker = class {
+   }
+   wllamaExit() {
+     return __async(this, null, function* () {
+-      if (this.worker) {
+-        const result = yield this.pushTask({
+-          verb: "wllama.exit",
+-          args: [],
+-          callbackId: this.taskId++
+-        });
+-        this.parseResult(result);
+-        this.worker.terminate();
+-      }
++      // The single-threaded native heap is wholly owned by this worker.
++      // Termination also frees it when startup failed before wllama_exit existed.
++      this.worker?.terminate();
+     });
+   }
+   wllamaDebug() {
+diff --git a/src/utils.ts b/src/utils.ts
+index 7a78c95150c5e7048cb51e0e1dc66345ab682ddc..6e2d3af4885387195ca73eb677ca19228c6184f4 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -116,7 +116,7 @@ export const sortFileByShard = (blobs: Blob[]): void => {
+ export const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+ 
+ export const absoluteUrl = (relativePath: string) =>
+-  new URL(relativePath, document.baseURI).href;
++  new URL(relativePath, self.location.href).href;
+ 
+ export const padDigits = (number: number, digits: number) => {
+   return (
+diff --git a/src/worker.ts b/src/worker.ts
+index ecf81fd844d8d2734f7d1eda6c5c1bd54dcedd9e..92f2f9430fa0a9cb99372439e85807cecdbc0fcd 100644
+--- a/src/worker.ts
++++ b/src/worker.ts
+@@ -13,12 +13,7 @@
+ 
+ import { glueDeserialize, glueSerialize } from './glue/glue';
+ import type { GlueMsg } from './glue/messages';
+-import { createWorker, isSafariMobile } from './utils';
+-import {
+-  LLAMA_CPP_WORKER_CODE,
+-  WLLAMA_MULTI_THREAD_CODE,
+-  WLLAMA_SINGLE_THREAD_CODE,
+-} from './workers-code/generated';
++import { isSafariMobile } from './utils';
+ 
+ interface Logger {
+   debug: typeof console.debug;
+@@ -73,29 +68,23 @@ export class ProxyToWorker {
+   }
+ 
+   async moduleInit(ggufFiles: { name: string; blob: Blob }[]): Promise<void> {
+-    if (!this.pathConfig['wllama.wasm']) {
++    const wasm = this.pathConfig['wllama.wasm'];
++    if (!wasm) {
+       throw new Error('"single-thread/wllama.wasm" is missing from pathConfig');
+     }
+-    let moduleCode = this.multiThread
+-      ? WLLAMA_MULTI_THREAD_CODE
+-      : WLLAMA_SINGLE_THREAD_CODE;
+-    let mainModuleCode = moduleCode.replace('var Module', 'var ___Module');
+-    const runOptions = {
+-      pathConfig: this.pathConfig,
+-      nbThread: this.nbThread,
+-    };
+-    const completeCode: string = [
+-      `const RUN_OPTIONS = ${JSON.stringify(runOptions)};`,
+-      `function wModuleInit() { ${mainModuleCode}; return Module; }`,
+-      LLAMA_CPP_WORKER_CODE,
+-    ].join(';\n\n');
+-    this.worker = createWorker(completeCode);
++    const args = this.multiThread
++      ? [
++          new URL('wllama.js', wasm).href,
++          { pathConfig: this.pathConfig, nbThread: this.nbThread },
++        ]
++      : [];
++    this.worker = new Worker(new URL('inference-worker.js', wasm));
+     this.worker.onmessage = this.onRecvMsg.bind(this);
+-    this.worker.onerror = this.logger.error;
++    this.worker.onerror = (event) => this.abort(event.message);
+ 
+     const res = await this.pushTask({
+       verb: 'module.init',
+-      args: [new Blob([moduleCode], { type: 'text/javascript' })],
++      args,
+       callbackId: this.taskId++,
+     });
+ 
+@@ -141,15 +130,9 @@ export class ProxyToWorker {
+   }
+ 
+   async wllamaExit(): Promise<void> {
+-    if (this.worker) {
+-      const result = await this.pushTask({
+-        verb: 'wllama.exit',
+-        args: [],
+-        callbackId: this.taskId++,
+-      });
+-      this.parseResult(result); // only check for exceptions
+-      this.worker.terminate();
+-    }
++    // Terminating the inference worker also terminates its dedicated children.
++    // Do not enqueue a native exit: startup may have failed before it existed.
++    this.worker?.terminate();
+   }
+ 
+   async wllamaDebug(): Promise<any> {

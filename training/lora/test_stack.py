@@ -11,7 +11,8 @@ from unittest.mock import patch
 import torch
 from peft import PeftModel
 from tokenizers import Tokenizer, models
-from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3ForCausalLM, set_seed
+from transformers import (Gemma4ForCausalLM, Gemma4TextConfig, PreTrainedTokenizerFast, Qwen3_5ForCausalLM,
+                          Qwen3_5TextConfig, Qwen3Config, Qwen3ForCausalLM, set_seed)
 
 from run import HERE, add_lora, latest_complete_checkpoint, load_model, read_json, reply_loss_inputs, trainer_for
 
@@ -26,13 +27,29 @@ class StackTest(unittest.TestCase):
 
     def test_reply_logits_preserve_loss_and_gradients(self):
         torch.set_num_threads(1)
-        set_seed(42)
-        base = Qwen3ForCausalLM(Qwen3Config(
-            vocab_size=8, hidden_size=16, intermediate_size=32, num_hidden_layers=1,
-            num_attention_heads=2, num_key_value_heads=1, head_dim=8,
-            max_position_embeddings=64, tie_word_embeddings=True, pad_token_id=1))
-        config = {**read_json(HERE / 'pilot.json'), 'lora_r': 2, 'lora_alpha': 4, 'lora_dropout': 0}
-        model = add_lora(base, config)
+        shared = dict(vocab_size=8, hidden_size=16, intermediate_size=32, num_attention_heads=2,
+                      num_key_value_heads=1, head_dim=8, max_position_embeddings=64,
+                      tie_word_embeddings=True, pad_token_id=1)
+        # Qwen3.5 mixes gated-delta linear attention with full attention; LoRA covers both kinds.
+        # Gemma 4 adds per-layer input embeddings, sliding-window layers and logit soft-capping.
+        cases = {
+            'Qwen3': (lambda: Qwen3ForCausalLM(Qwen3Config(num_hidden_layers=1, **shared)), 'pilot.json'),
+            'Qwen3.5': (lambda: Qwen3_5ForCausalLM(Qwen3_5TextConfig(
+                num_hidden_layers=2, layer_types=['linear_attention', 'full_attention'],
+                linear_num_key_heads=2, linear_num_value_heads=2, linear_key_head_dim=8,
+                linear_value_head_dim=8, linear_conv_kernel_dim=4, **shared)), 'pilot-qwen35-2b.json'),
+            'Gemma4': (lambda: Gemma4ForCausalLM(Gemma4TextConfig(
+                num_hidden_layers=2, layer_types=['sliding_attention', 'full_attention'], sliding_window=3,
+                vocab_size_per_layer_input=8, hidden_size_per_layer_input=4, final_logit_softcapping=30.0,
+                **shared)), 'pilot-gemma4-e4b.json'),
+        }
+        for label, (build, pilot) in cases.items():
+            with self.subTest(label):
+                set_seed(42)
+                config = {**read_json(HERE / pilot), 'lora_r': 2, 'lora_alpha': 4, 'lora_dropout': 0}
+                self.assert_reply_logits_match(add_lora(build(), config))
+
+    def assert_reply_logits_match(self, model):
         with torch.no_grad():
             for name, p in model.named_parameters():
                 if 'lora_B' in name:
@@ -83,6 +100,14 @@ class StackTest(unittest.TestCase):
             trainer = trainer_for(model, tokenizer, rows, rows, config, output / 'checkpoints', max_steps=2, use_cpu=True)
             padded = trainer.data_collator(deepcopy(rows))
             self.assertEqual(padded['labels'][0].tolist(), [-100, 4, 2, -100])
+            # A per-source weight must survive the Trainer's dataloader and scale that sample's loss.
+            weighted = trainer_for(model, tokenizer, [{**rows[0], 'loss_weight': 0.25}], rows, config,
+                                   output / 'weighted', max_steps=1, use_cpu=True)
+            batch = next(iter(weighted.get_train_dataloader()))
+            self.assertEqual(batch['loss_weight'].tolist(), [0.25])
+            plain = {k: v for k, v in batch.items() if k != 'loss_weight'}
+            torch.testing.assert_close(weighted.compute_loss(model, dict(batch)),
+                                       weighted.compute_loss(model, plain) * 0.25)
             trainer.train()
             self.assertTrue(any(torch.count_nonzero(p).item() for name, p in model.named_parameters() if 'lora_B' in name))
             for name, value in model.get_base_model().state_dict().items():

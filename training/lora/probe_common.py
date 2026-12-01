@@ -92,10 +92,11 @@ def rejudge_records(out_dir, prompts, judge):
 def load_probe_model(model_id, revision, adapter=None, device='mps'):
     """(model, tokenizer)를 돌려준다. torch를 import하므로 호출이 늦어야 한다."""
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
+    from run import text_decoder
 
     tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
-    model = AutoModelForCausalLM.from_pretrained(model_id, revision=revision, dtype=torch.bfloat16)
+    model = text_decoder(model_id, revision=revision, dtype=torch.bfloat16)
     if adapter:
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter)
@@ -111,8 +112,11 @@ def generate(model, tokenizer, messages, device='mps', max_new_tokens=128, seed=
     """
     import torch
     from transformers import set_seed
+    from run import stop_token_ids
 
-    ids = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, enable_thinking=False)
+    stop_ids = stop_token_ids(model.generation_config.eos_token_id, tokenizer)
+    ids = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True,
+                                        enable_thinking=False, return_dict=False)
     inputs = torch.tensor([ids], device=device)
     set_seed(SEED if seed is None else seed)
     started = time.monotonic()
@@ -120,6 +124,6 @@ def generate(model, tokenizer, messages, device='mps', max_new_tokens=128, seed=
         generated = model.generate(
             input_ids=inputs, attention_mask=torch.ones_like(inputs), max_new_tokens=max_new_tokens,
             do_sample=True, temperature=TEMPERATURE, top_p=TOP_P, pad_token_id=tokenizer.pad_token_id,
-            eos_token_id=tokenizer.eos_token_id)[0, len(ids):].tolist()
+            eos_token_id=sorted(stop_ids))[0, len(ids):].tolist()
     text = tokenizer.decode(generated, skip_special_tokens=True).strip()
-    return text, len(ids), round(time.monotonic() - started, 2), tokenizer.eos_token_id not in generated
+    return text, len(ids), round(time.monotonic() - started, 2), not stop_ids & set(generated)

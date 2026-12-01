@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { inspectModelCaches } from "../lib/ai/model-cache.ts";
-import { MODELS } from "../lib/ai/models.ts";
+import { modelById } from "../lib/ai/models.ts";
 import { errorCode } from "../lib/ai/protocol.ts";
-import type { LoadMode } from "../lib/ai/protocol.ts";
+import type { AIEvent, LoadMode } from "../lib/ai/protocol.ts";
 import { localAISession } from "../lib/ai/session.ts";
-
-export const MODEL = MODELS[0]!;
 
 // Loading outlives the settings view, so its progress lives beside the session.
 let progress: number | null = null;
@@ -28,6 +26,7 @@ async function scanCache() {
 
 function snapshot() {
   return {
+    model: modelById(localAISession.modelId)!,
     ready: localAISession.ready,
     busy: localAISession.busy,
     loading: progress !== null,
@@ -56,19 +55,22 @@ export function useLocalAI() {
           if (mode === "download") cacheWriteFailed = false;
           localAISession.notify();
           try {
-            // The Worker checks its own adapter. Session cancellation also stops
-            // that preflight, before it can proceed to download or engine setup.
+            const modelId = localAISession.modelId;
+            const onEvent = (event: AIEvent) => {
+              if (Number.isFinite(event.progress))
+                progress = Math.max(progress ?? 0, event.progress!);
+              if (event.text) localAISession.notice = event.text;
+              localAISession.notify();
+            };
+            if (mode === "download") {
+              await client.request("download", { modelId }, { onEvent });
+              if (modelById(modelId)?.engine === "litert" && !navigator.gpu)
+                return;
+            }
             await client.request(
               "load",
-              { modelId: localAISession.modelId, mode },
-              {
-                onEvent: (event) => {
-                  if (Number.isFinite(event.progress))
-                    progress = Math.max(progress ?? 0, event.progress!);
-                  if (event.text) localAISession.notice = event.text;
-                  localAISession.notify();
-                },
-              },
+              { modelId, mode: "cache-only" },
+              { onEvent },
             );
             localAISession.notice = "";
           } catch (error) {
@@ -101,5 +103,12 @@ export function useLocalAI() {
     await scanCache();
   }, []);
 
-  return { ...state, prepare, cancel, remove };
+  const selectModel = useCallback((modelId: string) => {
+    if (localAISession.busy || localAISession.modelId === modelId) return;
+    cached = null;
+    cacheWriteFailed = false;
+    localAISession.selectModel(modelId);
+    void scanCache();
+  }, []);
+  return { ...state, prepare, cancel, remove, selectModel };
 }

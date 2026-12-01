@@ -1,6 +1,5 @@
 import {
   MODELS,
-  ENGINE_NAMES,
   MODEL_CATALOG_VERSION,
   errorWithCode,
   runtimeCompatibility,
@@ -62,6 +61,25 @@ interface Pending {
   firstTimer?: ReturnType<typeof setTimeout>;
 }
 
+const SECURE_CONTEXT_REASON = "HTTPS 또는 localhost에서 열어 주세요.";
+// wllama 2.3.7 requires legacy Wasm exception handling and SIMD, even without
+// threads. Validate a module containing both instructions without running it:
+// (module (func (try (do (drop (i8x16.splat (i32.const 0)))) (catch_all))))
+const CPU_WASM_PROBE = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 13, 1, 11, 0,
+  6, 64, 65, 0, 253, 15, 26, 25, 11, 11,
+]);
+
+export function cpuRuntimeReason(secure = isSecureContext): string | null {
+  if (!secure) return SECURE_CONTEXT_REASON;
+  if (
+    typeof WebAssembly === "undefined" ||
+    !WebAssembly.validate(CPU_WASM_PROBE)
+  )
+    return "CPU 모델 실행에 필요한 WebAssembly SIMD와 예외 처리를 지원하지 않습니다.";
+  return null;
+}
+
 export async function inspectEnvironment(
   nav: EnvironmentNavigator = navigator as EnvironmentNavigator,
   secure = isSecureContext,
@@ -100,10 +118,13 @@ export async function inspectEnvironment(
   } catch {
     result.storage = null;
   }
-  if (!secure) result.reason = "HTTPS 또는 localhost에서 열어 주세요.";
+  const cpuReason = cpuRuntimeReason(secure);
+  result.engines.wllama = { supported: !cpuReason, reason: cpuReason };
+  let gpuReason: string | null;
+  if (!secure) gpuReason = SECURE_CONTEXT_REASON;
   else if (!nav.gpu)
-    result.reason =
-      "이 브라우저에서 WebGPU를 사용할 수 없습니다. GPU 가속이 켜진 최신 Chrome/Edge를 확인해 주세요.";
+    gpuReason =
+      "이 브라우저에서는 WebGPU를 사용할 수 없습니다. MOLU 설정의 답장 모델에서 CPU 모델을 선택해 주세요.";
   else {
     try {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -123,7 +144,7 @@ export async function inspectEnvironment(
         clearTimeout(timer);
       }
       if (!adapter)
-        result.reason =
+        gpuReason =
           "사용 가능한 GPU 어댑터가 없습니다. 브라우저 GPU 가속과 드라이버를 확인해 주세요.";
       else {
         const info = adapter.info;
@@ -138,19 +159,15 @@ export async function inspectEnvironment(
             adapter.limits?.[key],
           ]),
         );
-        for (const engine of Object.keys(ENGINE_NAMES) as EngineKind[]) {
-          const reason = runtimeCompatibility(adapter);
-          result.engines[engine] = { supported: reason === null, reason };
-        }
-        result.supported = Object.values(result.engines).some(
-          (engine) => engine.supported,
-        );
-        result.reason = result.supported ? null : result.engines.litert?.reason;
+        gpuReason = runtimeCompatibility(adapter);
       }
     } catch (error) {
-      result.reason = `GPU 확인 실패: ${errorMessage(error).slice(0, 160)}`;
+      gpuReason = `GPU 확인 실패: ${errorMessage(error).slice(0, 160)}`;
     }
   }
+  result.engines.litert = { supported: !gpuReason, reason: gpuReason };
+  result.supported = !cpuReason || !gpuReason;
+  result.reason = result.supported ? null : gpuReason;
   result.fingerprint = JSON.stringify([
     MODEL_CATALOG_VERSION,
     MODELS.map((model) => [model.id, model.revision]),
@@ -166,6 +183,7 @@ const OPERATION_TIMEOUT_MS = 60_000;
 const MODEL_PREPARATION_TIMEOUT_MS = 600_000;
 const REQUEST_TIMEOUT_MS: Record<WorkerAction, number> = {
   cache: OPERATION_TIMEOUT_MS,
+  download: MODEL_PREPARATION_TIMEOUT_MS,
   load: MODEL_PREPARATION_TIMEOUT_MS,
   // A delete can queue behind the full cross-tab preparation deadline.
   delete: MODEL_PREPARATION_TIMEOUT_MS + OPERATION_TIMEOUT_MS,
@@ -184,7 +202,7 @@ export class LocalAIClient implements AIClient {
     workerFactory = () =>
       new Worker(
         new URL(
-          `${(import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/")}local-ai-worker.bundle.js?protocol=2`,
+          `${(import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/")}local-ai-worker.bundle.js?protocol=3`,
           globalThis.location.href,
         ),
       ),

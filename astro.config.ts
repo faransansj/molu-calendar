@@ -2,12 +2,18 @@ import { defineConfig } from "astro/config";
 import tailwindcss from "@tailwindcss/vite";
 
 const toolbarEntry = "astro/runtime/client/dev-toolbar/entrypoint.js";
+// Astro serves the page; Vite serves the static worker scripts. Both need COEP.
+const isolationHeaders = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "credentialless",
+};
 
 // Mount React via an external module script because the CSP forbids inline island scripts.
 export default defineConfig({
   site: process.env.SITE_URL || undefined,
   base: process.env.SITE_BASE || "/",
   build: { inlineStylesheets: "never" },
+  server: { headers: isolationHeaders },
   vite: {
     plugins: [
       tailwindcss(),
@@ -26,6 +32,9 @@ export default defineConfig({
       },
     ],
     build: { assetsInlineLimit: 0 },
-    server: { watch: { ignored: ["**/.direnv/**"] } },
+    server: {
+      headers: isolationHeaders,
+      watch: { ignored: ["**/.direnv/**"] },
+    },
   },
 });

@@ -1,0 +1,14 @@
+{
+  "base_model": "Qwen/Qwen3.5-4B",
+  "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+  "seed": 42,
+  "max_length": 2048,
+  "epochs": 3,
+  "learning_rate": 0.0001,
+  "gradient_accumulation_steps": 4,
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "lora_dropout": 0.05,
+  "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "in_proj_z", "out_proj"],
+  "max_new_tokens": 128
+}

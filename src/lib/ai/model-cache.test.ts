@@ -4,7 +4,7 @@ import {
   inspectModelCaches,
   loadModelStream,
 } from "./model-cache.ts";
-import { LITERT_CACHE, MODELS, modelURL } from "./models.ts";
+import { CPU_MODEL_ID, LITERT_CACHE, MODELS, modelURL } from "./models.ts";
 
 const model = { ...MODELS[0]!, bytes: 4 };
 const url = modelURL(model);
@@ -77,6 +77,21 @@ async function bytes(stream: ReadableStream<Uint8Array>) {
 }
 
 describe("model cache stream boundary (not GPU inference)", () => {
+  it("pins the CPU artifact independently of the default Gemma file", () => {
+    const cpu = MODELS.find((m) => m.id === CPU_MODEL_ID)!;
+    expect(cpu).toMatchObject({
+      id: CPU_MODEL_ID,
+      engine: "wllama",
+      bytes: 1363825024,
+    });
+    expect(modelURL(cpu)).toBe(
+      "https://huggingface.co/mykor/Midm-2.0-Mini-Instruct-gguf/resolve/152690816d5f03763fa32869c651c99a6d7c300f/Midm-2.0-Mini-Instruct-Q4_0.gguf",
+    );
+    expect(url).toBe(
+      "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/b3ca0d2f076785a8f4b2219ddbd2bdb99954eae1/gemma-4-E2B-it-web.litertlm",
+    );
+  });
+
   it.each(["absent", "invalid", "bodyless"])(
     "cache-only reports a typed %s miss without download, deletion or quota checks",
     async (state) => {
@@ -325,37 +340,61 @@ describe("model cache stream boundary (not GPU inference)", () => {
   it("inspects only matching metadata with a body and never mutates entries", async () => {
     const fixture = cacheFixture();
     fixture.seed(url, 3);
+    const empty = Object.fromEntries(MODELS.map(({ id }) => [id, 0]));
     expect(await inspectModelCaches(fixture)).toEqual({
-      counts: { [model.id]: 0 },
-      bytes: { [model.id]: 0 },
+      counts: empty,
+      bytes: empty,
     });
     fixture.seed(url, MODELS[0]!.bytes, false);
     expect((await inspectModelCaches(fixture)).counts[model.id]).toBe(0);
     fixture.seed(url, MODELS[0]!.bytes);
     expect(await inspectModelCaches(fixture)).toEqual({
-      counts: { [model.id]: 1 },
-      bytes: { [model.id]: MODELS[0]!.bytes },
+      counts: { ...empty, [model.id]: 1 },
+      bytes: { ...empty, [model.id]: MODELS[0]!.bytes },
     });
     expect(fixture.cache.delete).not.toHaveBeenCalled();
   });
 
-  it("deletes only the same repository/model across revisions", async () => {
-    const fixture = cacheFixture();
-    fixture.seed();
-    fixture.seed(modelURL({ ...model, revision: "previous-revision" }));
-    const unrelated = [
-      modelURL({ ...model, id: "other-model" }),
-      url.replace("/litert-community/", "/other-owner/"),
-      url.replace("huggingface.co", "example.com"),
-      url.replace("/resolve/", "/other/"),
-      `${url}/extra`,
-      url.replace(`${model.id}.litertlm`, `${model.id}.litertlm.backup`),
-    ];
-    for (const key of unrelated) fixture.seed(key);
-    expect(await deleteModelCaches({ ...fixture, modelId: model.id })).toEqual({
-      counts: { [model.id]: 0 },
-      bytes: { [model.id]: 0 },
-    });
-    expect([...fixture.entries.keys()]).toEqual(unrelated);
-  });
+  it.each(MODELS)(
+    "deletes revisions of $id without disturbing the other models",
+    async (selected) => {
+      const fixture = cacheFixture();
+      const others = MODELS.filter((item) => item.id !== selected.id);
+      const selectedURL = modelURL(selected);
+      const unrelated = [
+        ...others.flatMap((item) => [
+          modelURL(item),
+          modelURL({ ...item, revision: "old" }),
+        ]),
+        modelURL({ ...selected, id: "other-model" }),
+        modelURL({ ...selected, repository: "other-owner/other-repository" }),
+        selectedURL.replace("huggingface.co", "example.com"),
+        selectedURL.replace("/resolve/", "/other/"),
+        `${selectedURL}/extra`,
+        `${selectedURL}.backup`,
+      ];
+      fixture.seed(selectedURL, selected.bytes);
+      fixture.seed(modelURL({ ...selected, revision: "old" }), selected.bytes);
+      for (const key of unrelated) fixture.seed(key, 1);
+      for (const item of others) fixture.seed(modelURL(item), item.bytes);
+      const counts = Object.fromEntries(MODELS.map(({ id }) => [id, 1]));
+      const bytes = Object.fromEntries(MODELS.map((m) => [m.id, m.bytes]));
+      expect(await inspectModelCaches(fixture)).toEqual({
+        counts,
+        bytes,
+      });
+      const request = vi.spyOn(fixture.locks, "request");
+      expect(
+        await deleteModelCaches({ ...fixture, modelId: selected.id }),
+      ).toEqual({
+        counts: { ...counts, [selected.id]: 0 },
+        bytes: { ...bytes, [selected.id]: 0 },
+      });
+      expect(request).toHaveBeenCalledWith(
+        `${LITERT_CACHE}:${selected.id}`,
+        expect.any(Function),
+      );
+      expect([...fixture.entries.keys()]).toEqual(unrelated);
+    },
+  );
 });

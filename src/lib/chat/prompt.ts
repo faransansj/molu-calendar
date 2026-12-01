@@ -3,7 +3,9 @@ import {
   personaById,
   referencePrefix,
 } from "../ai/persona.ts";
-import { MODEL_CONTEXT } from "../ai/models.ts";
+import { CPU_MODEL_CONTEXT, MODEL_CONTEXT } from "../ai/models.ts";
+import { DAY_MS, dateKey } from "../calendar/calendar.ts";
+import type { EngineKind } from "../ai/models.ts";
 import type {
   Reference,
   QuoteReference,
@@ -18,10 +20,11 @@ export const PROMPT_CHAR_BUDGET = 4_000;
 export const MOMO_HISTORY_TURNS = 4;
 export const MOMO_MESSAGE_MAX = 2_000;
 
+const contextTokens = { litert: MODEL_CONTEXT, wllama: CPU_MODEL_CONTEXT };
 export const OUTPUT_RESERVE = 256;
 
-// Pinned Gemma SentencePiece BPE model, SHA256 of its ModelProto:
-// e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03.
+// Pinned Gemma SentencePiece BPE model, SHA256 of its ModelProto (identical in the
+// pinned E2B and E4B .litertlm files): e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03.
 // Identity normalization, no dummy prefix, byte fallback. These frequent corpus
 // characters are NORMAL single-code-point pieces in that model. BPE merges can
 // only decrease the initial cost. All other scalars cost at most their UTF-8
@@ -30,12 +33,12 @@ const singlePieces = new Set(
   "·…⋯가각간감같개거걱건걸것게겠겨격경계고과관괜교구귀그금기긴길까께나난날내너네년노누느는늘니님다단담답당대댓더던데도동되된두드든들디따딱때또라락람랑래러런럼렇레려력로루르른를리린마만많말맞며면명모못무문물뭐미밀바반받발밝방배버번법변보부분불비사상새생샬서선설세소속수쉬스슨습시식신실심싶쓰아안않알야어언엄업없었에여역연예오와요용우운웃워원위유으은을음응의이인일임있자작잔잘잠장저적전절정제조존좀종좋주중줘즐지직진차찮책처청츠치칙친침카코키터테투트티파평폐표풀프하학한할합해했행허험헤헨호화회후흥히힘",
 );
 
-function tokenBound(text: string) {
+function tokenBound(text: string, engine: EngineKind) {
   let count = 0;
   for (const char of text) {
     const cp = char.codePointAt(0)!;
     count +=
-      cp < 0x80 || singlePieces.has(char)
+      cp < 0x80 || (engine === "litert" && singlePieces.has(char))
         ? 1
         : cp < 0x800
           ? 2
@@ -48,27 +51,39 @@ function tokenBound(text: string) {
 
 // Text-only Jinja template from the pinned .litertlm (no tools/thinking).
 // Charge every ASCII byte of the markers instead of assuming special tokens.
-function turnTokens(role: PromptMessage["role"], content: string) {
+function turnTokens(
+  role: PromptMessage["role"],
+  content: string,
+  engine: EngineKind,
+) {
+  // Charge the larger Mi:dm framing (three delimiters plus two newlines).
+  if (engine === "wllama") return 5 + role.length + tokenBound(content, engine);
   return (
     "<|turn>\n<turn|>\n".length +
     (role === "assistant" ? "model" : role).length +
-    tokenBound(content)
+    tokenBound(content, engine)
   );
 }
 
-export function measurePrompt(messages: PromptMessage[]) {
+export function measurePrompt(
+  messages: PromptMessage[],
+  engine: EngineKind = "litert",
+) {
   let promptChars = 0;
-  let inputTokenBound = "<bos><|turn>model\n".length;
+  let inputTokenBound =
+    engine === "wllama"
+      ? 3 + "assistant\n\n".length // BOS and the two Mi:dm assistant header delimiters.
+      : "<bos><|turn>model\n".length;
   for (const { role, content } of messages) {
     promptChars += content.length;
-    inputTokenBound += turnTokens(role, content);
+    inputTokenBound += turnTokens(role, content, engine);
   }
   return {
     promptChars,
     inputTokenBound,
     fits:
       promptChars <= PROMPT_CHAR_BUDGET &&
-      inputTokenBound + OUTPUT_RESERVE <= MODEL_CONTEXT,
+      inputTokenBound + OUTPUT_RESERVE <= contextTokens[engine],
   };
 }
 
@@ -107,6 +122,12 @@ export function completedExchanges(
   return pairs;
 }
 
+// KST calendar days between a message and now; UTC-midnight keys keep DST-free arithmetic.
+export function daysAgo(createdAt: number, now: number) {
+  const day = (moment: number) => Date.parse(`${dateKey(moment)}T00:00:00Z`);
+  return Math.max(0, Math.round((day(now) - day(createdAt)) / DAY_MS));
+}
+
 export function momoPromptPlan({
   history = [],
   text,
@@ -116,6 +137,8 @@ export function momoPromptPlan({
   excerpts = [],
   budget = PROMPT_CHAR_BUDGET,
   turns = MOMO_HISTORY_TURNS,
+  engine = "litert",
+  now = Date.now(),
 }: {
   history?: PromptHistory[];
   text: string;
@@ -125,6 +148,8 @@ export function momoPromptPlan({
   excerpts?: QuoteReference[];
   budget?: number;
   turns?: number;
+  engine?: EngineKind;
+  now?: number;
 }) {
   if (
     typeof text !== "string" ||
@@ -143,42 +168,63 @@ export function momoPromptPlan({
   if (!Number.isInteger(turns) || turns < 1 || turns > MOMO_HISTORY_TURNS)
     throw new TypeError("최근 왕복 수가 올바르지 않습니다.");
   const current: ConversationMessage = { role: "user", content: text };
-  const base = chatMessagesFor(characterId, [current]);
+  const base = chatMessagesFor(characterId, [current], engine);
   if (!base) throw new Error("지원하지 않는 AI 캐릭터예요.");
-  const initial = measurePrompt(base);
+  const initial = measurePrompt(base, engine);
   const fixedChars = initial.promptChars - text.length;
   const availableChars = budget - initial.promptChars;
   const availableTokens =
-    MODEL_CONTEXT - OUTPUT_RESERVE - initial.inputTokenBound;
+    contextTokens[engine] - OUTPUT_RESERVE - initial.inputTokenBound;
+  const pairs = completedExchanges(history, excludedIds).slice(-turns);
+  const days = pairs.map(({ question }) => daysAgo(question.createdAt, now));
+  // The timeline names only the exchanges that fit, which are the newest k of
+  // `pairs`. Reserve the longest of those variants while choosing references.
+  const timelines = days.map((_, i) => days.slice(i)).concat([[]]);
   const selectedMemories: Reference[] = [];
   const selectedExcerpts: QuoteReference[] = [];
-  let refChars = 0;
-  let refTokens = 0;
-  // Count the entire rendered prefix, including escaped quotes and both headers.
+  function prefixSize() {
+    let chars = 0;
+    let tokens = 0;
+    for (const timeline of timelines) {
+      const prefix = referencePrefix(
+        selectedMemories,
+        selectedExcerpts,
+        timeline,
+      );
+      chars = Math.max(chars, prefix.length);
+      tokens = Math.max(tokens, tokenBound(prefix, engine));
+    }
+    return { chars, tokens };
+  }
+  let { chars: refChars, tokens: refTokens } = prefixSize();
+  // Count the entire rendered prefix, including escaped quotes and all headers.
   function select<T extends Reference>(candidates: T[], selected: T[]) {
     for (const item of candidates) {
       selected.push(item);
-      const prefix = referencePrefix(selectedMemories, selectedExcerpts);
-      const size = tokenBound(prefix);
-      if (prefix.length * 2 > availableChars || size * 2 > availableTokens) {
+      const size = prefixSize();
+      if (
+        size.chars * 2 > availableChars ||
+        size.tokens * 2 > availableTokens
+      ) {
         selected.pop();
       } else {
-        refChars = prefix.length;
-        refTokens = size;
+        refChars = size.chars;
+        refTokens = size.tokens;
       }
     }
   }
   select(memories, selectedMemories);
   select(excerpts, selectedExcerpts);
-  const pairs = completedExchanges(history, excludedIds).slice(-turns);
   const messages: ConversationMessage[] = [current];
+  const historyDays: number[] = [];
   let historyChars = 0;
   let historyTokens = 0;
   for (let index = pairs.length - 1; index >= 0; index--) {
     const { question, answer } = pairs[index]!;
     const chars = question.text.length + answer.text.length;
     const tokens =
-      turnTokens("user", question.text) + turnTokens("assistant", answer.text);
+      turnTokens("user", question.text, engine) +
+      turnTokens("assistant", answer.text, engine);
     if (
       historyChars + chars > availableChars - refChars ||
       historyTokens + tokens > availableTokens - refTokens
@@ -188,19 +234,28 @@ export function momoPromptPlan({
       { role: "user", content: question.text },
       { role: "assistant", content: answer.text },
     );
+    historyDays.unshift(days[index]!);
     historyChars += chars;
     historyTokens += tokens;
   }
+  const prefix = referencePrefix(
+    selectedMemories,
+    selectedExcerpts,
+    historyDays,
+  );
+  refChars = prefix.length;
+  refTokens = tokenBound(prefix, engine);
   return {
     messages,
     memories: selectedMemories,
     excerpts: selectedExcerpts,
+    historyDays,
     fixedChars,
     historyChars,
     referenceChars: refChars,
     promptChars: initial.promptChars + historyChars + refChars,
     inputTokenBound: initial.inputTokenBound + historyTokens + refTokens,
-    droppedTurns: pairs.length - (messages.length - 1) / 2,
-    fits: availableChars >= 0 && availableTokens >= 0,
+    droppedTurns: pairs.length - historyDays.length,
+    fits: availableChars - refChars >= 0 && availableTokens - refTokens >= 0,
   };
 }

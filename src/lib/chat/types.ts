@@ -121,5 +121,11 @@ export type ConversationMessage = PromptMessage & {
 };
 export type PromptHistory = Pick<
   ChatMessage,
-  "id" | "text" | "speakerType" | "sourceKind" | "status" | "replyToMessageId"
+  | "id"
+  | "text"
+  | "speakerType"
+  | "sourceKind"
+  | "status"
+  | "replyToMessageId"
+  | "createdAt"
 >;

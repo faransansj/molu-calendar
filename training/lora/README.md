@@ -13,7 +13,7 @@ uv와 GPU 드라이버가 준비되어 있으면 승인 질문 없이 진행한�
 ```sh
 cd training/lora
 ./train-loop.sh --out runs/my-first-loop
-# 장치 고정: --device cuda 또는 --device mps
+# 장치 고정: --device cuda 또는 --device mps (CPU는 --device cpu로 명시할 때만)
 # 최대 한 후보만: --attempts 1
 # 더 큰 모델: --config pilot-1.7b.json
 # 중단한 동일 실행을 명시적으로 재개: 같은 옵션에 --resume 추가
@@ -29,7 +29,9 @@ cd training/lora
 6. 유한 loss/가중치 갱신/파일 해시/전체 비교 항목 확인. 잘림·언어 이탈·반복·장식·지문·질문 되풀이·말끝 불일치·기억/일정 조작 의심을 제한적인 규칙으로 검사.
 7. 자동 점검에 걸리면 **LR 1e-4 → 5e-5**의 두 번째 사전 지정 후보를 시험. 후보를 고르고 요약 저장.
 
-**후보 최대 2개/캐릭터, 기본 전체 40분, 단계별 15분, 남은 디스크 2GiB 미만이면 중단**한다. `--minutes 1..120`으로 이번 호출의 시간 한도를 바꿀 수 있다. GPU 오류·다운로드 오류·시간 초과는 로그를 남기고 **재시도하지 않는다**. 같은 작업 공간의 중복 루프는 커널 잠금으로 막는다. 재개 시 코드/설정/입력이 바뀌었으면 새 출력 폴더를 요구한다. 실행 중 소스가 바뀌어도 다음 단계 전에 중단한다. 원래 실행 소스는 `source/`에 보존한다.
+**후보 최대 2개/캐릭터, 기본 전체 40분, 단계별 15분, 남은 디스크 2GiB 미만이면 중단**한다. `--minutes 1..1440`으로 이번 호출의 시간 한도를, `--stage-minutes 1..1440`으로 단계별 한도를 바꿀 수 있다. GPU 오류·다운로드 오류·시간 초과는 로그를 남기고 **재시도하지 않는다**. 같은 작업 공간의 중복 루프는 커널 잠금으로 막는다. 재개 시 코드/설정/입력이 바뀌었으면 새 출력 폴더를 요구한다. 실행 중 소스가 바뀌어도 다음 단계 전에 중단한다. 원래 실행 소스는 `source/`에 보존한다.
+
+GPU를 쓸 수 없을 때는 `--device cpu`로 같은 학습을 CPU에서 돌릴 수 있다. `auto`는 CPU로 전환하지 않는다. CPU 경로는 FP32, 성능 코어(P-core) 물리 코어 수만큼의 스레드, gradient checkpointing 없음(메모리 대신 속도)으로 실행한다. i9-14900K에서 Qwen3.5-2B 672토큰 표본 1스텝이 8스레드 7초, E-core까지 쓴 24·32스레드는 10초·87초였다. `--minutes`와 `--stage-minutes`를 넉넉히 준다. 실행 지문에 `device: cpu`가 남으므로 GPU 결과와 섞이지 않는다.
 
 `screen_pass`는 말투 품질 승인이나 안전성 증명이 아니다. 검증 loss가 원본의 1.05배 이하이고 규칙상 경고가 없어도 **`needs_semantic_review`**를 남긴다. 모든 후보에 문제가 있어도 숨기지 않고 실험 결과로 보존하며 앱에는 자동 배포하지 않는다. `summary.json`의 선정 결과는 '실험 후보'다.
 
@@ -51,9 +53,27 @@ uv run --locked python run.py check
 uv run --locked python run.py validate
 ```
 
-`check`는 모델을 받지 않고 CUDA/MPS를 확인한다. `validate`는 **토크나이저만** 받고 실제 토큰 길이, assistant-only label mask, 채팅 템플릿 접두사, EOS, 데이터 체크섬을 검사한다.
+`check`는 모델을 받지 않고 CUDA/MPS를 확인한다. `validate`는 **토크나이저와 `generation_config.json`만** 받고 실제 토큰 길이, assistant-only label mask, 채팅 템플릿 접두사, 답 끝 토큰, 데이터 체크섬을 검사한다. 답 끝 토큰은 `generation_config.json`의 `eos_token_id`와 토크나이저 EOS의 합집합이다. Gemma 4는 답을 `<turn|>`로 끝내고 토크나이저 EOS(`<eos>`)는 쓰지 않는다. Qwen3.5 저장소에는 이 파일이 없어 `<|im_end|>`만 쓴다. 비교 생성도 같은 토큰에서 멈춘다.
 
-기본 모델은 `Qwen/Qwen3-0.6B`의 `c1899de289a04d12100db370d81485cdf75e47ca` revision. 한국어 품질의 최종 선택이 아니라 저비용 시험용이다. `pilot-1.7b.json`은 `Qwen/Qwen3-1.7B`의 `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e` revision을 고정한 별도 실험 설정이다(가중치 다운로드 약 3.8GiB). 베이스 모델 라이선스는 Apache-2.0이다. 모델/크기를 바꾸려면 `pilot.json`을 복사해 **model ID와 해당 revision을 함께** 바꾸고 `--config`로 지정한 뒤 `validate`부터 다시 실행한다. 현재 학습기의 reply-logits 최적화는 Qwen3만 허용한다. 다른 아키텍처를 추가하려면 LoRA 대상 모듈·채팅 템플릿·logits 절단 시 loss 동등성을 코드에서 별도 검증해야 한다.
+기본 모델은 `Qwen/Qwen3-0.6B`의 `c1899de289a04d12100db370d81485cdf75e47ca` revision. 한국어 품질의 최종 선택이 아니라 저비용 시험용이다. `pilot-1.7b.json`은 `Qwen/Qwen3-1.7B`의 `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e` revision을 고정한 별도 실험 설정이다(가중치 다운로드 약 3.8GiB). 베이스 모델 라이선스는 Apache-2.0이다. 모델/크기를 바꾸려면 `pilot.json`을 복사해 **model ID와 해당 revision을 함께** 바꾸고 `--config`로 지정한 뒤 `validate`부터 다시 실행한다. 현재 학습기의 reply-logits 최적화는 Qwen3·Qwen3.5·Gemma 4 텍스트 디코더만 허용한다. 다른 아키텍처를 추가하려면 LoRA 대상 모듈·채팅 템플릿·답 끝 토큰·logits 절단 시 loss 동등성을 코드에서 별도 검증해야 한다(`test_stack.py`).
+
+`pilot-qwen35-2b.json`은 `Qwen/Qwen3.5-2B`(Apache-2.0)의 `15852e8c16360a2fea060d615a32b45270f8a8fc` revision을 고정한다. 체크포인트는 이미지 입력을 포함하지만 학습기는 텍스트 디코더만 불러온다. 24개 층 중 6개만 일반 어텐션(`q/k/v/o_proj`)이고 나머지 18개는 gated-delta 선형 어텐션이므로 LoRA는 `in_proj_qkv`·`in_proj_z`·`out_proj`에도 붙인다. 가중치(약 4.5GB)를 먼저 받아 두면 15분 단계 제한에 다운로드 시간이 포함되지 않는다. 결과는 학습 산출물이며 Firefox에서의 양자화 모델 속도나 말투 품질을 보장하지 않는다.
+
+같은 계열의 더 큰 고정 설정(모두 Apache-2.0):
+
+| 설정 | 모델 | revision | LoRA 대상 |
+|---|---|---|---|
+| `pilot-qwen35-4b.json` | `Qwen/Qwen3.5-4B` | `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a` | 2B와 같음 |
+| `pilot-qwen35-9b.json` | `Qwen/Qwen3.5-9B` | `c202236235762e1c871ad0ccb60c8ee5ba337b9a` | 2B와 같음 |
+| `pilot-gemma4-e4b.json` | `google/gemma-4-E4B-it` | `4ecc2ba63bcac23ba4a767fc87025b1450f84c9c` | `q/k/v/o_proj` |
+| `pilot-gemma4-e2b.json` | `google/gemma-4-E2B-it` | `4adf15748de9e1a0097b6274cee9c15836c41c37` | `q/k/v/o_proj` |
+
+Gemma 4 체크포인트는 이미지·오디오 인코더를 포함한다. `AutoModelForCausalLM`은 이들까지 만들고 LoRA가 인코더의 `q/k/v_proj`에도 붙는다. 그래서 `text_decoder()`는 `model.language_model.*`만 `Gemma4ForCausalLM`으로 불러온다. KV를 공유하는 뒤쪽 층(E4B 18개, E2B 20개)의 쓰이지 않는 k/v 가중치는 건너뛴다. 텍스트 가중치가 하나라도 빠지면 무작위 초기화로 넘어가지 않고 오류로 멈춘다.
+
+```sh
+./train-loop.sh --config pilot-qwen35-2b.json --device cuda \
+  --characters Yuuka Aris --attempts 1 --minutes 90 --out runs/qwen35-2b-first
+```
 
 ## 2. 다른 GPU PC로 옮기기
 
@@ -126,11 +146,34 @@ uv run --locked --extra qlora python run.py compare --run runs/qlora-smoke-Yuuka
 
 ## 4. 데이터: 원문, 분기, 에피소드 경계
 
-| 캐릭터 | train 응답 | held-out eval 응답 |
-|---|---:|---:|
-| 유우카 | 21 | 2 |
-| 미카 | 13 | 1 |
-| 아리스 | 18 | 4 |
+| 캐릭터 | train 모모톡 | train 스토리 | held-out eval (모모톡) |
+|---|---:|---:|---:|
+| 유우카 | 15 | 44 | 2 |
+| 미카 | 12 | 81 | 1 |
+| 아리스 | 8 | 51 | 4 |
+
+2026-11 중복 정리: 분기를 전부 열거하면 선택지만 다르고 학생 답은 같은 표본이 여러 개 생긴다(예: 아리스의 `파티에 합류하시겠습니까?` 4개). train에서는 **마지막 답이 같은 표본을 처음 하나만** 남긴다. 모모톡이 먼저 남고, 모모톡에 이미 있는 답의 스토리 표본은 빠진다. 제거 수는 `manifest.json`의 `duplicate_reply_filtered`에 남는다. eval split은 이전 결과와 비교할 수 있도록 그대로 둔다.
+
+데이터 혼합 실험 옵션(기본 `data/`에는 쓰지 않는다):
+
+```sh
+python3 training/lora/prepare.py --output /tmp/cap2 --story-ratio 2        # 스토리를 모모톡의 2배까지만
+python3 training/lora/prepare.py --output /tmp/refusal --refusals training/lora/refusals.json
+```
+
+- `--story-ratio R`: 중복 정리 후 모모톡 train 수의 R배까지만 스토리 표본을 남긴다. 다른 학생 이름이 없고, 앞 대사 맥락이 없고, 문장이 적고 짧은 답부터 고른다. 아리스처럼 스토리 대사 대부분이 게임 장면인 캐릭터는 장면 대사를 다 피하지 못한다.
+- `--refusals FILE`: `refusals.json`의 **직접 작성한** 거절 답(모르는 기억·일정, 할 수 없는 캘린더 작업)을 `source: synthetic` 표본으로 넣는다. 게임 원문이 아니다. `probes.json` 질문이나 평가 정답과 같으면 거부한다. 평가 프로브와 같은 종류의 질문이므로, 그 프로브의 개선은 일반화 증거로 약하다.
+- 학습 설정 `loss_weights`(예: `{"story": 0.3}`)는 출처(`momotalk`·`story`·`synthetic`)별로 그 표본의 loss에 곱한다. 검증 loss는 가중치 없이 계산한다.
+- 학습 설정 `compare_samples`(기본 1)는 비교 질문마다 seed를 하나씩 늘려 그 수만큼 생성한다.
+- `train-loop.sh --data DIR`로 이렇게 만든 데이터 폴더를 실행에 동결한다.
+
+2026-11 갱신: 메인·이벤트 스토리에서 **선생님 대사 → 해당 학생의 바로 다음 대사**를 학습 데이터에 추가했다. 원본은 [ScenarioScriptExcelTable](https://github.com/feilongproject/ba-data/blob/0931751dfbf19c9523c6da09fe44baccb52fde04/DB/ScenarioScriptExcelTable.json)의 고정 리비전이고, `story_source.json`은 세 학생이 선생님 대사에 답하는 장면만 표 순서와 원본 행 번호를 유지해 담은 스냅샷이다.
+
+- 선생님 대사는 따옴표로 된 `[s]`/`[sN]` 선택지와 `[ns]` 고정 대사만 쓴다. 따옴표 없는 행동과 `(속마음)`은 학생에게 들리지 않으므로 질문으로 쓰지 않는다.
+- 응답은 그 선택지 분기의 행과 이어지는 공통 행에서 학생이 **연달아 한 말 전체**다. 다른 화자·나레이션·다음 선생님 대사에서 끝난다. 다른 분기의 대사를 섞지 않고, 문장을 자르거나 고치지 않는다. 선생님 대사 바로 앞의 학생 대사가 있으면 맥락으로 둔다.
+- 제외 기준(`manifest.json`의 `story_rejected`에 사유 기록): 깨진 자모·한국어 없음, 200자 또는 4문장 초과(모모톡 2~4문장 규칙), 존댓말 카드인데 존댓말이 없는 답(다른 학생에게 한 말일 가능성), 문장 첫머리에서 다른 학생 이름을 부르는 답.
+- 평가 split은 계속 **모모톡 에피소드만으로** 정한다. 스토리 표본은 train에만 넣고, 평가 정답과 같은 대사가 들어간 표본은 뺀다. 스토리 대사는 모모톡보다 길고 줄거리 의존적이어서 학습 분포를 바꿀 수 있다. 같은 평가 세트로 이전 결과와 비교한다.
+- 규칙 기반 필터라 선생님이 아닌 상대에게 한 말이나 전투·줄거리 설명이 일부 남는다. 학습 전 표본을 읽어 확인한다.
 
 2026-10 갱신: 선택지 **모든 실제 분기**를 열거한다(이전에는 Answer 그룹마다 ID 순 첫 선택지만 사용). 각 경로는 Answer 그룹마다 선택지 하나만 갖고 그 선택의 실제 `NextGroupId`를 따르며, 서로 다른 선택지를 한 이력에 나열하지 않는다. 같은 응답에 도달해도 선택 경로가 다르면 별도 표본이다(샘플 ID에 경로 태그 포함, 내용이 완전히 같은 표본은 한 번만). 분기 상한(에피소드당 64회 확장)에 걸리면 `manifest.json`의 `branch_cap_hit`에 남고 조용히 넘어가지 않는다. 분기가 늘어 표본은 1.5~2배가 됐지만 여전히 캐릭터당 수십 건 규모다.
 
@@ -140,7 +183,7 @@ uv run --locked --extra qlora python run.py compare --run runs/qlora-smoke-Yuuka
 - 선택지 그룹(Answer)에서 **모든 실제 선택지**를 각각의 경로로 열거하고, 각 경로는 선택지 하나와 그 선택의 실제 `NextGroupId`만 따른다. 서로 다른 선택지를 한 이력에 나열하지 않는다. 내용이 완전히 같은 표본은 한 번만 남긴다.
 - `choices`와 샘플 ID의 경로 해시는 실제 내보낸 응답까지의 선택지만 포함한다. 이후 분기의 선택지는 과거 표본의 출처나 ID를 바꾸지 않는다.
 - 학생이 먼저 보낸 메시지와 앞선 선택/응답은 **맥락**으로 보존한다. 마지막 assistant 응답에만 loss를 적용하고 system·이력·user·padding·Qwen thinking 접두사는 마스킹한다.
-- 장식 문자 제거/공백 정리/연속 말풍선 연결만 한다. 깨진 자모가 포함된 샘플은 제외하고 이유를 기록한다. 창작 질문에 원문 대사를 임의로 붙이지 않는다.
+- 장식 문자 제거/공백 정리/연속 말풍선 연결만 한다. 깨진 자모가 포함된 샘플은 제외하고 이유를 기록한다. 창작 질문에 원문 대사를 임의로 붙이지 않는다. 직접 작성한 표본은 `--refusals`로 명시할 때만 `source: synthetic`으로 들어간다.
 - **에피소드 전체**를 train/eval 중 한쪽에 둔다. 스토리 전후 segment도 같은 split에 둔다. eval 정답이 train의 assistant 이력/정답에 똑같이 나타나는 샘플은 제거한다. 의미상 유사한 문장까지 자동 탐지하는 것은 아니다.
 - 1개 에피소드씩만 검증용으로 남긴 극소량 split이다. 정식 test set이나 일반화 성능 벤치마크가 아니다. 다른 캐릭터/새 테이블에는 이 경계 규칙을 다시 검토해야 한다.
 
@@ -159,11 +202,12 @@ python3 training/lora/prepare.py
 python3 -m unittest discover -s training/lora -p 'test_pipeline.py' -v
 ```
 
-원본 테이블 스냅샷까지 갱신할 때만 로컬 파일을 명시한다. 이 명령이 스냅샷과 준비 데이터를 갱신한다.
+원본 테이블 스냅샷까지 갱신할 때만 로컬 파일을 명시한다. 이 명령이 스냅샷과 준비 데이터를 갱신한다. 스토리 테이블(약 158MB, git-lfs)은 위 고정 리비전 파일을 쓴다.
 
 ```sh
 python3 training/lora/prepare.py \
   --source-table /path/AcademyMessangerExcelTable.json \
+  --story-table /path/ScenarioScriptExcelTable.json \
   --profile-table /path/LocalizeCharProfileExcelTable.json
 ```
 
@@ -284,9 +328,9 @@ uv run --locked python run.py validate
 ```
 
 - stdlib 검사: 출처 일치, 실제 분기, 스토리 경계, 중복/에피소드 분리, 깨진 자모 제외, 재생성 동일성, 체크섬, loss mask, 템플릿 변경/길이 초과 거부.
-- CPU 통합 검사: **작은 랜덤 Qwen3**로 2 step 학습, LoRA 가중치 변경·베이스 고정·padding mask·체크포인트·저장/재로딩 결과 일치, 전체/응답 전용 logits의 loss·gradient 동등성 확인. 실제 한국어 모델 가중치를 다운로드하지 않는다.
+- CPU 통합 검사: **작은 랜덤 Qwen3**로 2 step 학습, LoRA 가중치 변경·베이스 고정·padding mask·체크포인트·저장/재로딩 결과 일치를 확인하고, 작은 랜덤 Qwen3·Qwen3.5에서 전체/응답 전용 logits의 loss·gradient 동등성을 확인한다. 실제 한국어 모델 가중치를 다운로드하지 않는다.
 - 실제 고정 Qwen3 토크나이저 검증: 현재 데이터 **814~1,055 tokens**, target **7~166 tokens**. 문자 수로 추정한 값이 아니다.
 - 루프 검사: 실패 단계 재시도 금지, 완료 단계 중복 실행 금지, 시간 한도, 후보 선택, 불완전 비교 거부, 규칙 기반 점검 통과와 의미 검증의 구분.
 - **NVIDIA/NF4 경로는 이 Mac에서 실행 검증하지 못했다.** 실제 학습/말투 결과는 해당 실행의 `run.json`, `comparison.jsonl`, `summary.md`를 기준으로 판단한다. CPU 테스트나 낮은 loss만으로 캐릭터 품질을 보장하지 않는다.
 
-공식 참고: [Qwen3 model card](https://huggingface.co/Qwen/Qwen3-0.6B), [PEFT quicktour](https://huggingface.co/docs/peft/v0.17.0/en/quicktour), [PEFT quantization](https://huggingface.co/docs/peft/v0.17.0/en/developer_guides/quantization), [Transformers Trainer](https://huggingface.co/docs/transformers/v4.56.2/en/main_classes/trainer), [PyTorch wheels](https://pytorch.org/get-started/previous-versions/).
+공식 참고: [Qwen3 model card](https://huggingface.co/Qwen/Qwen3-0.6B), [Qwen3.5-2B model card](https://huggingface.co/Qwen/Qwen3.5-2B), [PEFT quicktour](https://huggingface.co/docs/peft/v0.22.0/en/quicktour), [PEFT quantization](https://huggingface.co/docs/peft/v0.22.0/en/developer_guides/quantization), [Transformers Trainer](https://huggingface.co/docs/transformers/v5.24.1/en/main_classes/trainer), [PyTorch wheels](https://pytorch.org/get-started/previous-versions/).

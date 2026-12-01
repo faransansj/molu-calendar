@@ -1,0 +1,14 @@
+{
+  "base_model": "google/gemma-4-E2B-it",
+  "revision": "4adf15748de9e1a0097b6274cee9c15836c41c37",
+  "seed": 42,
+  "max_length": 2048,
+  "epochs": 3,
+  "learning_rate": 0.0001,
+  "gradient_accumulation_steps": 4,
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "lora_dropout": 0.05,
+  "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj"],
+  "max_new_tokens": 128
+}

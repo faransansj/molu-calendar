@@ -36,15 +36,12 @@ afterAll(() => vi.unstubAllGlobals());
 
 describe("local AI preparation preflight", () => {
   it.each(["signal", "stop", "hide"])(
-    "%s cancels before the Worker reports its first load progress",
+    "%s cancels before the Worker reports its first download progress",
     async (reason) => {
       const { worker, ai } = setup();
       const controller = new AbortController();
       const loading = ai.prepare("download", controller.signal);
       expect(session.owner).toBe("settings");
-      expect(worker.postMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ action: "load", mode: "download" }),
-      );
       if (reason === "signal") controller.abort();
       else if (reason === "stop") ai.cancel();
       else {
@@ -60,6 +57,24 @@ describe("local AI preparation preflight", () => {
       expect(session.ready).toBe(false);
     },
   );
+
+  it("saves without loading an engine when WebGPU is unavailable", async () => {
+    const { ai, worker } = setup();
+    vi.stubGlobal("navigator", {});
+    try {
+      const saving = ai.prepare("download");
+      const [{ id, action }] = worker.postMessage.mock.lastCall!;
+      expect(action).toBe("download");
+      session.client.worker!.onmessage!({
+        data: { id, done: true, result: null },
+      } as MessageEvent);
+      await saving;
+      expect(session.ready).toBe(false);
+      expect(worker.postMessage).toHaveBeenCalledOnce();
+    } finally {
+      session.client.stop();
+    }
+  });
 
   it("never starts a Worker when aborted or already hidden", async () => {
     const { create, ai } = setup();

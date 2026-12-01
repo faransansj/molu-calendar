@@ -191,10 +191,28 @@ are not GPU/model validation.
 ## Chat and local AI
 
 MomoTalk saves conversations and memories in your browser, with backup/import controls.
-All chat replies use the on-device LLM, including schedule questions. Download the
-roughly 2 GB model in chat settings; a WebGPU-capable browser is required. Students
-without a built-in AI persona cannot start conversations. There are no scripted
-fallback replies. Back up conversations you want to keep.
+All chat replies use the on-device LLM, including schedule questions. Firefox
+defaults to KT Mi:dm 2.0 Mini Instruct (1.36 GB, CPU/WebAssembly); no WebGPU or browser
+preference change is needed. Other browsers default to Gemma 4 E2B (2.01 GB,
+WebGPU). **Gemma 4 E4B · 캐릭터 말투 (느림)** (2.97 GB) keeps character voice more
+consistently but answers about half as fast. Choose the model in **MOLU 설정 → AI 답장 → 답장 모델**, then select
+**모델 받기** and wait for **준비됨**. Each model has a separate download and
+cache. Selecting another model neither converts nor deletes an existing file.
+If Qwen2.5 is already selected, choose **믿:음 2.0 Mini · 한국어 대화** and download it once.
+The smaller 0.5B models remain selectable when download size or speed matters more.
+Mi:dm uses the [2.3B Korean instruction model](https://huggingface.co/K-intelligence/Midm-2.0-Mini-Instruct)
+with a [pinned third-party Q4_0 GGUF](https://huggingface.co/mykor/Midm-2.0-Mini-Instruct-gguf/tree/152690816d5f03763fa32869c651c99a6d7c300f).
+On CPU, keep the tab visible while the percentage next to **CPU에서 대화를 읽고
+있어요** advances: it measures prompt processing, not another download.
+The app serves cross-origin isolation headers so Firefox can use up to six
+CPU threads without a browser preference change. If the host doesn't provide
+isolation, the same file still runs on one thread.
+The CPU model reads a compact character card. Follow-ups in the same tab reuse
+the part of the conversation the model has already processed; hiding or
+reloading the tab clears that temporary state, not your model file or chat.
+Students without a built-in AI persona cannot start conversations. There
+are no scripted fallback replies. Back up
+conversations you want to keep.
 The composer never downloads a model. If the cached file is missing when a
 room needs to load it, the draft stays in that room. Turning off a
 saved memory excludes its source from future prompt retrieval without erasing

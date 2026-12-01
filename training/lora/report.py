@@ -62,6 +62,8 @@ def inspect_run(directory):
             raise ValueError(f'Artifact changed: {filename}')
     expected_ids = [r['id'] for r in read_jsonl(directory / 'eval.jsonl')]
     expected_ids += [r['id'] for r in read_json(directory / 'probes.json')]
+    samples = record['fingerprint']['config'].get('compare_samples', 1)
+    expected_ids = [case for case in expected_ids for _ in range(samples)]
     rows = read_jsonl(directory / 'comparison.jsonl')
     if [r['id'] for r in rows] != expected_ids:
         raise ValueError('Comparison is incomplete or has unexpected cases')

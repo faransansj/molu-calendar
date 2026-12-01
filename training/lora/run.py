@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-GPU LoRA pilots: check / validate / train / compare. No cloud provisioning."""
 import argparse
+from collections import Counter
 from contextlib import nullcontext
 import hashlib
 from importlib.metadata import version
@@ -13,6 +14,7 @@ import platform
 import shutil
 
 HERE = Path(__file__).resolve().parent
+SOURCES = ('momotalk', 'story', 'synthetic')  # prepare.py record['source']; config loss_weights keys
 
 
 def read_json(path):
@@ -60,21 +62,23 @@ def messages_for(record, card):
     return [{'role': 'system', 'content': card['system']}, *messages]
 
 
-def encode_sample(tokenizer, record, card, max_length):
-    """Train ONLY the final assistant reply, including EOS. Mask system, history, thinking prefix.
+def encode_sample(tokenizer, record, card, max_length, stop_ids):
+    """Train ONLY the final assistant reply, including its end-of-turn token. Mask system, history, thinking prefix.
 
     Compare token prefixes rather than guessing text lengths or special-token counts.
     Qwen3's pinned non-thinking template must match generation exactly. Fail on drift.
     """
     messages = messages_for(record, card)
-    prefix = tokenizer.apply_chat_template(messages[:-1], tokenize=True, add_generation_prompt=True, enable_thinking=False)
-    full = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False, enable_thinking=False)
+    prefix = tokenizer.apply_chat_template(messages[:-1], tokenize=True, add_generation_prompt=True,
+                                           enable_thinking=False, return_dict=False)
+    full = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=False,
+                                         enable_thinking=False, return_dict=False)
     if full[:len(prefix)] != prefix or len(full) <= len(prefix):
         raise ValueError(f'{record["id"]}: chat-template prefix mismatch / empty target')
     if len(full) > max_length:
         raise ValueError(f'{record["id"]}: {len(full)} tokens > {max_length}; review context, no silent truncation')
-    if tokenizer.eos_token_id not in full[len(prefix):]:
-        raise ValueError(f'{record["id"]}: target missing EOS')
+    if not stop_ids & set(full[len(prefix):]):
+        raise ValueError(f'{record["id"]}: target missing end-of-turn token')
     return {'input_ids': full, 'attention_mask': [1] * len(full),
             'labels': [-100] * len(prefix) + full[len(prefix):]}
 
@@ -86,6 +90,20 @@ def tokenizer_for(config):
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = 'right'
     return tokenizer
+
+
+def stop_token_ids(generation_eos, tokenizer):
+    """Ids that end a reply. Gemma 4 ends a turn with <turn|>, not tokenizer.eos_token (<eos>)."""
+    ids = generation_eos if isinstance(generation_eos, list) else [] if generation_eos is None else [generation_eos]
+    return frozenset([*ids, tokenizer.eos_token_id])
+
+
+def config_stop_ids(config, tokenizer):
+    """generation_config.json when the repo has one (Gemma 4); Qwen3.5 ships none and stops at tokenizer.eos_token."""
+    from transformers.utils import cached_file
+    path = cached_file(config['base_model'], 'generation_config.json', revision=config['revision'],
+                       _raise_exceptions_for_missing_entries=False)
+    return stop_token_ids(read_json(path).get('eos_token_id') if path else None, tokenizer)
 
 
 def gpu_info(device='auto'):
@@ -109,20 +127,58 @@ def gpu_info(device='auto'):
             bf16 = False
         return {'device': 'mps', 'name': 'Apple Metal', 'bf16': bf16,
                 'recommended_memory_gib': round(torch.mps.recommended_max_memory() / 2**30, 2)}
-    raise RuntimeError(f'{device} GPU not found; CPU is only supported by the offline unit tests.')
+    if device == 'cpu':
+        # Explicit opt-in only; auto never falls back here. fp32: consumer CPUs lack native bf16 matmul.
+        return {'device': 'cpu', 'name': platform.processor() or platform.machine(), 'bf16': False,
+                'threads': cpu_threads()}
+    raise RuntimeError(f'{device} GPU not found; CPU training must be requested with --device cpu.')
+
+
+def cpu_threads():
+    """Physical performance cores. SMT siblings share FPUs, and on Intel hybrid CPUs the
+    E-cores stall statically split GEMMs (i9-14900K: 8 threads 7s/step, 24 → 10s, 32 → 87s)."""
+    root = Path('/sys/devices/system/cpu')
+    performance = Path('/sys/devices/cpu_core/cpus')
+    if performance.exists():
+        ids = set()
+        for part in performance.read_text().strip().split(','):
+            first, _, last = part.partition('-')
+            ids.update(range(int(first), int(last or first) + 1))
+        paths = [root / f'cpu{i}/topology/thread_siblings_list' for i in ids]
+    else:
+        paths = list(root.glob('cpu[0-9]*/topology/thread_siblings_list'))
+    cores = {p.read_text().strip() for p in paths if p.exists()}
+    return len(cores) or os.cpu_count() or 1
+
+
+def text_decoder(model_id, **kwargs):
+    """Load only the text decoder. Gemma 4 checkpoints are multimodal and AutoModelForCausalLM would also build
+    the vision/audio towers (and give LoRA their q/k/v_proj), so map model.language_model.* onto Gemma4ForCausalLM.
+    KV-shared layers' unused k/v weights are skipped; any missing text weight is an error, never random init."""
+    from transformers import AutoConfig, AutoModelForCausalLM
+    config = AutoConfig.from_pretrained(model_id, revision=kwargs['revision'], trust_remote_code=False)
+    if config.model_type != 'gemma4':
+        return AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+    from transformers import Gemma4ForCausalLM
+    model, info = Gemma4ForCausalLM.from_pretrained(
+        model_id, config=config.text_config, key_mapping={r'^model\.language_model\.': 'model.'},
+        output_loading_info=True, **kwargs)
+    if info['missing_keys'] or info['mismatched_keys']:
+        raise ValueError(f'Gemma 4 text weights not loaded: {(info["missing_keys"] + info["mismatched_keys"])[:5]}')
+    return model
 
 
 def load_model(config, qlora=False, device='auto'):
     import torch
-    from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+    from transformers import BitsAndBytesConfig
     info = gpu_info(device)  # No unnoticed CPU training/offload or paid provisioning.
-    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    torch.set_num_threads(info['threads'] if info['device'] == 'cpu' else min(4, os.cpu_count() or 1))
     if info['device'] == 'mps':
         # Keep the driver's memory guard; do not disable high-watermark protection.
         torch.mps.set_per_process_memory_fraction(0.7)
-    dtype = torch.bfloat16 if info['bf16'] else (torch.float32 if info['device'] == 'mps' else torch.float16)
+    dtype = torch.bfloat16 if info['bf16'] else (torch.float32 if info['device'] in ('mps', 'cpu') else torch.float16)
     kwargs = {'revision': config['revision'], 'trust_remote_code': False,
-              'use_safetensors': True, 'torch_dtype': dtype, 'attn_implementation': 'sdpa'}
+              'use_safetensors': True, 'dtype': dtype, 'attn_implementation': 'sdpa'}
     if qlora:
         if info['device'] != 'cuda:0' or platform.system() != 'Linux':
             raise RuntimeError('QLoRA requires Linux/WSL2 NVIDIA; use regular LoRA on MPS.')
@@ -133,7 +189,7 @@ def load_model(config, qlora=False, device='auto'):
         kwargs.update(device_map={'': 0}, quantization_config=BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type='nf4', bnb_4bit_use_double_quant=True,
             bnb_4bit_compute_dtype=dtype))
-    model = AutoModelForCausalLM.from_pretrained(config['base_model'], **kwargs)
+    model = text_decoder(config['base_model'], **kwargs)
     return model if qlora else model.to(info['device'])
 
 
@@ -190,13 +246,29 @@ def latest_complete_checkpoint(directory):
 def trainer_for(model, tokenizer, train, evaluation, config, output, max_steps=-1, use_cpu=False):
     import torch
     from transformers import Trainer, TrainerCallback, TrainingArguments, DataCollatorForSeq2Seq
-    if model.config.model_type != 'qwen3':
-        raise ValueError('Reply-only logits optimization is validated for Qwen3 only')
+    # Both text decoders are covered by test_stack's full-vs-cropped loss/gradient check.
+    if model.config.model_type not in ('qwen3', 'qwen3_5_text', 'gemma4_text'):
+        raise ValueError('Reply-only logits optimization is validated for Qwen3, Qwen3.5 and Gemma 4 text only')
 
     class ReplyTrainer(Trainer):
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-            return super().compute_loss(model, reply_loss_inputs(inputs), return_outputs=return_outputs,
-                                        num_items_in_batch=num_items_in_batch)
+            weight = inputs.pop('loss_weight', None)
+            result = super().compute_loss(model, reply_loss_inputs(inputs), return_outputs=return_outputs,
+                                          num_items_in_batch=num_items_in_batch)
+            if weight is None:
+                return result
+            # Microbatch is one sample, so this scales every supervised token of that sample.
+            scale = weight.item()
+            return (result[0] * scale, result[1]) if return_outputs else result * scale
+
+    pad = DataCollatorForSeq2Seq(tokenizer, padding=True, label_pad_token_id=-100)
+
+    def collate(features):
+        weights = [feature.get('loss_weight', 1.0) for feature in features]
+        batch = pad([{k: v for k, v in feature.items() if k != 'loss_weight'} for feature in features])
+        if any(w != 1.0 for w in weights):
+            batch['loss_weight'] = torch.tensor(weights)
+        return batch
 
     class CheckpointCommit(TrainerCallback):
         def on_save(self, args, state, control, **kwargs):
@@ -209,27 +281,28 @@ def trainer_for(model, tokenizer, train, evaluation, config, output, max_steps=-
         output_dir=str(output), num_train_epochs=config['epochs'], max_steps=max_steps,
         per_device_train_batch_size=1, per_device_eval_batch_size=1,
         gradient_accumulation_steps=config['gradient_accumulation_steps'],
-        learning_rate=config['learning_rate'], lr_scheduler_type='linear', warmup_ratio=0.1,
+        learning_rate=config['learning_rate'], lr_scheduler_type='linear', warmup_steps=0.1,  # <1 is a ratio
         optim='adamw_torch', bf16=bf16, fp16=not use_cpu and model.dtype == torch.float16, use_cpu=use_cpu,
-        gradient_checkpointing=True, gradient_checkpointing_kwargs={'use_reentrant': False},
+        gradient_checkpointing=not use_cpu, gradient_checkpointing_kwargs={'use_reentrant': False},
         eval_strategy='epoch', save_strategy='epoch', save_total_limit=2,
         logging_steps=1, report_to='none', seed=config['seed'], data_seed=config['seed'],
         dataloader_num_workers=0, dataloader_pin_memory=not use_cpu and model.device.type == 'cuda',
         label_names=['labels'], disable_tqdm=True,
+        remove_unused_columns=False,  # keep loss_weight; rows hold only encoded fields
     )
     return ReplyTrainer(model=model, args=args, train_dataset=train, eval_dataset=evaluation,
-                   callbacks=[CheckpointCommit()], processing_class=tokenizer, data_collator=DataCollatorForSeq2Seq(
-                       tokenizer, padding=True, label_pad_token_id=-100))
+                        callbacks=[CheckpointCommit()], processing_class=tokenizer, data_collator=collate)
 
 
 def validate(args):
     config = read_json(args.config)
-    tokenizer = tokenizer_for(config)  # Tokenizer only; never downloads base-model weights.
+    tokenizer = tokenizer_for(config)  # Tokenizer + generation config only; never downloads base-model weights.
+    stop_ids = config_stop_ids(config, tokenizer)
     cards = read_json(args.data / 'cards.json')['cards']
     for character in cards:
         card, splits = load_data(args.data, character)
         for name, records in zip(('train', 'eval'), splits):
-            encoded = [encode_sample(tokenizer, r, card, config['max_length']) for r in records]
+            encoded = [encode_sample(tokenizer, r, card, config['max_length'], stop_ids) for r in records]
             lengths = [len(r['input_ids']) for r in encoded]
             targets = [sum(t != -100 for t in r['labels']) for r in encoded]
             print(f'{character} {name}: {len(records)} samples, tokens={min(lengths)}..{max(lengths)}, target={min(targets)}..{max(targets)}')
@@ -256,12 +329,20 @@ def train(args):
         raise ValueError('Output is non-empty; use a new --out or --resume. Nothing overwritten.')
     set_seed(config['seed'])
     tokenizer = tokenizer_for(config)
-    encoded = [[encode_sample(tokenizer, r, card, config['max_length']) for r in rows] for rows in splits]
+    weights = config.get('loss_weights', {})
+    if any(source not in SOURCES or not (isinstance(w, (int, float)) and 0 < w <= 1) for source, w in weights.items()):
+        raise ValueError(f'loss_weights: sources {SOURCES}, weights in (0, 1]')
+    stop_ids = config_stop_ids(config, tokenizer)
+    train_rows, eval_rows = ([encode_sample(tokenizer, r, card, config['max_length'], stop_ids) for r in rows]
+                             for rows in splits)
+    train_rows = [{**row, 'loss_weight': float(weights[r['source']])} if r['source'] in weights else row
+                  for row, r in zip(train_rows, splits[0], strict=True)]
     args.out.mkdir(parents=True, exist_ok=True)
     record = {'status': 'running', 'fingerprint': fingerprint, 'card': card, 'gpu': info,
               'python': platform.python_version(),
               'packages': {p: version(p) for p in ['torch', 'transformers', 'peft', 'accelerate']},
-              'sample_counts': dict(zip(('train', 'eval'), map(len, splits)))}
+              'sample_counts': dict(zip(('train', 'eval'), map(len, splits))),
+              'train_sources': dict(Counter(r['source'] for r in splits[0]))}
     if args.qlora:
         record['packages']['bitsandbytes'] = version('bitsandbytes')
     write_json(args.out / 'run.json', record)
@@ -269,7 +350,8 @@ def train(args):
     shutil.copyfile(HERE / 'probes.json', args.out / 'probes.json')
     model = add_lora(load_model(config, args.qlora, args.device), config, args.qlora)
     model.print_trainable_parameters()
-    trainer = trainer_for(model, tokenizer, *encoded, config, args.out / 'checkpoints', fingerprint['max_steps'])
+    trainer = trainer_for(model, tokenizer, train_rows, eval_rows, config, args.out / 'checkpoints', fingerprint['max_steps'],
+                          use_cpu=info['device'] == 'cpu')
     with model.disable_adapter():
         baseline = trainer.evaluate()
     record['base_evaluation'] = baseline
@@ -298,8 +380,14 @@ def train(args):
     print(f'Saved adapter + card: {args.out}. Smoke/pilot only; evaluate voice before use.')
 
 
-def comparison_fields(case, identity, seed):
-    return {**case, 'messages': case['messages'][1:], 'seed': seed, 'run_sha256': identity}
+def comparison_fields(case, identity):
+    return {**case, 'messages': case['messages'][1:], 'run_sha256': identity}
+
+
+def comparison_cases(cases, config):
+    """`compare_samples` seeds per case (seed, seed+1, …) so one lucky or unlucky draw cannot decide a run."""
+    return [{**case, 'seed': config['seed'] + sample}
+            for case in cases for sample in range(config.get('compare_samples', 1))]
 
 
 def comparison_prefix(path, cases, identity, config, *, partial):
@@ -319,7 +407,7 @@ def comparison_prefix(path, cases, identity, config, *, partial):
                 handle.truncate(start)
                 break
             row = json.loads(line.decode('utf-8'))
-            expected = comparison_fields(cases[count], identity, config['seed'])
+            expected = comparison_fields(cases[count], identity)
             if (not isinstance(row, dict) or any(row.get(k) != v for k, v in expected.items())
                     or not isinstance(row.get('device'), str) or not row['device']):
                 raise ValueError(f'{path}: invalid comparison prefix at row {count + 1}')
@@ -353,6 +441,7 @@ def compare(args):
     cases += [{'id': p['id'], 'kind': 'probe', 'messages': [
         {'role': 'system', 'content': card['system']}, {'role': 'user', 'content': p['prompt']}]
     } for p in read_json(args.run / 'probes.json')]
+    cases = comparison_cases(cases, config)
     existing = output if output.exists() else partial
     if existing.exists() and not args.resume:
         raise ValueError('Comparison exists; pass --resume or choose another --out')
@@ -374,28 +463,30 @@ def compare(args):
     model.eval()
     model.config.use_cache = True
     output.parent.mkdir(parents=True, exist_ok=True)
+    stop_ids = config_stop_ids(config, tokenizer)
     with partial.open('a' if partial.exists() else 'x', encoding='utf-8') as handle:
         for case in cases[count:]:
-            ids = tokenizer.apply_chat_template(case['messages'], tokenize=True, add_generation_prompt=True, enable_thinking=False)
+            ids = tokenizer.apply_chat_template(case['messages'], tokenize=True, add_generation_prompt=True,
+                                                enable_thinking=False, return_dict=False)
             if len(ids) + config['max_new_tokens'] > config['max_length']:
                 raise ValueError(f'{case["id"]}: exceeds comparison context budget')
             inputs = torch.tensor([ids], device=model.device)
-            row = {**comparison_fields(case, identity, config['seed']), 'device': str(model.device)}
+            row = {**comparison_fields(case, identity), 'device': str(model.device)}
             for label in ('base', 'lora'):
-                set_seed(config['seed'])
+                set_seed(case['seed'])
                 started = time.monotonic()
                 with (model.disable_adapter() if label == 'base' else nullcontext()), torch.inference_mode():
                     generated = model.generate(
                         input_ids=inputs, attention_mask=torch.ones_like(inputs),
                         max_new_tokens=config['max_new_tokens'], do_sample=True,
                         temperature=0.7, top_p=0.8, top_k=20, pad_token_id=tokenizer.pad_token_id,
-                        eos_token_id=tokenizer.eos_token_id)[0, len(ids):].tolist()
+                        eos_token_id=sorted(stop_ids))[0, len(ids):].tolist()
                 row[label] = {'text': tokenizer.decode(generated, skip_special_tokens=True),
-                              'tokens': len(generated), 'hit_token_limit': tokenizer.eos_token_id not in generated,
+                              'tokens': len(generated), 'hit_token_limit': not stop_ids & set(generated),
                               'seconds': round(time.monotonic() - started, 3)}
             handle.write(json.dumps(row, ensure_ascii=False) + '\n')
             handle.flush()
-            print(f'Compared {case["id"]}', flush=True)
+            print(f'Compared {case["id"]} (seed {case["seed"]})', flush=True)
     partial.replace(output)
     print(f'Base vs LoRA (same card, no few-shot): {output}')
 
@@ -406,7 +497,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     p = commands.add_parser('check', help='Check local CUDA/MPS; no model download')
-    p.add_argument('--device', choices=('auto', 'cuda', 'mps'), default='auto')
+    p.add_argument('--device', choices=('auto', 'cuda', 'mps', 'cpu'), default='auto')
     p = commands.add_parser('validate', help='Download tokenizer only; verify masks and real token lengths')
     p.add_argument('--config', type=Path, default=HERE / 'pilot.json')
     p.add_argument('--data', type=Path, default=HERE / 'data')
@@ -418,11 +509,11 @@ def main():
     p.add_argument('--smoke', action='store_true', help='Two optimizer steps, not a quality run')
     p.add_argument('--qlora', action='store_true', help='Optional NF4 base quantization (requires extra)')
     p.add_argument('--resume', action='store_true', help='Resume latest checkpoint in the SAME output/config/data')
-    p.add_argument('--device', choices=('auto', 'cuda', 'mps'), default='auto')
+    p.add_argument('--device', choices=('auto', 'cuda', 'mps', 'cpu'), default='auto')
     p = commands.add_parser('compare', help='Load saved card+adapter; compare against its exact base model')
     p.add_argument('--run', required=True, type=Path)
     p.add_argument('--out', type=Path)
-    p.add_argument('--device', choices=('auto', 'cuda', 'mps'), default='auto')
+    p.add_argument('--device', choices=('auto', 'cuda', 'mps', 'cpu'), default='auto')
     p.add_argument('--resume', action='store_true', help='Continue a validated partial comparison')
     args = parser.parse_args()
     if args.command == 'check':

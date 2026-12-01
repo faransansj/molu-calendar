@@ -152,6 +152,7 @@ export function MomoTalk({
   const [note, setNote] = useState<Note | null>(null);
   const [stream, setStream] = useState("");
   const [context, setContext] = useState("");
+  const [prefillPercent, setPrefillPercent] = useState(0);
   const [loadedMemories, setLoadedMemories] = useState<{
     room: string;
     rows: Memory[];
@@ -347,6 +348,7 @@ export function MomoTalk({
     setBusy(id);
     setNote(null);
     setContext("");
+    setPrefillPercent(0);
     try {
       await navigator.locks.request(
         `molu-chat:${id}`,
@@ -393,6 +395,7 @@ export function MomoTalk({
                 history,
                 question.id,
                 signal,
+                ai.model.engine,
               ),
             generate: async (plan) => {
               const turns = (plan.messages.length - 1) / 2;
@@ -415,12 +418,15 @@ export function MomoTalk({
                     messages: plan.messages,
                     memories: plan.memories,
                     excerpts: plan.excerpts,
+                    historyDays: plan.historyDays,
                     maxTokens: 256,
                   },
                   {
-                    firstMs: 60000,
-                    timeoutMs: 180000,
+                    firstMs: 60_000,
+                    timeoutMs: ai.model.engine === "wllama" ? 600_000 : 180_000,
                     onEvent: (event) => {
+                      if (!signal.aborted && event.progress !== undefined)
+                        setPrefillPercent(Math.floor(event.progress * 100));
                       if (event.event === "token" && !signal.aborted)
                         setStream(event.text ?? "");
                     },
@@ -861,8 +867,9 @@ export function MomoTalk({
                             <>
                               {!stream && (
                                 <span className="mt-1 text-2xs text-muted">
-                                  첫 답변을 준비하고 있어요. 최대 60초 정도 걸릴
-                                  수 있어요.
+                                  {ai.model.engine === "wllama"
+                                    ? `CPU에서 대화를 읽고 있어요 · ${prefillPercent}%`
+                                    : "첫 답변을 준비하고 있어요. 최대 60초 정도 걸릴 수 있어요."}
                                 </span>
                               )}
                               {context && (

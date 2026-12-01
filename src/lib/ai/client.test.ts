@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
-import { LocalAIClient } from "./client.ts";
+import { inspectEnvironment, LocalAIClient } from "./client.ts";
 import { parseWorkerRequest } from "./protocol.ts";
 import type { WorkerRequest } from "./protocol.ts";
 
@@ -38,6 +38,89 @@ const result = { text: "안녕하세요, 선생님!", ttftMs: 13200, elapsedMs: 
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe("local AI runtime diagnostics", () => {
+  it("reports the CPU engine without hiding the selected GPU engine's WebGPU error", async () => {
+    const result = await inspectEnvironment({ userAgent: "Firefox/140" }, true);
+    expect(result.browser).toBe("Firefox");
+    expect(result.supported).toBe(true);
+    expect(result.reason).toBeNull();
+    expect(result.engines.wllama).toEqual({ supported: true, reason: null });
+    expect(result.engines.litert).toEqual({
+      supported: false,
+      reason: expect.stringContaining("WebGPU"),
+    });
+  });
+
+  it.each([
+    {
+      requestAdapter: async () => null,
+      reason: "사용 가능한 GPU 어댑터가 없습니다",
+    },
+    {
+      requestAdapter: async () => {
+        throw new Error("adapter failure");
+      },
+      reason: "GPU 확인 실패: adapter failure",
+    },
+    {
+      requestAdapter: async () => ({
+        isFallbackAdapter: true,
+        features: new Set<string>(),
+        limits: {},
+      }),
+      reason: "소프트웨어 GPU 어댑터",
+    },
+  ])("keeps $reason specific to LiteRT", async ({ requestAdapter, reason }) => {
+    const result = await inspectEnvironment({ gpu: { requestAdapter } }, true);
+    expect(result.engines.litert).toEqual({
+      supported: false,
+      reason: expect.stringContaining(reason),
+    });
+    expect(result.engines.wllama?.supported).toBe(true);
+  });
+
+  it("keeps both engines available with hardware WebGPU", async () => {
+    const result = await inspectEnvironment(
+      {
+        gpu: {
+          requestAdapter: async () => ({ features: new Set(), limits: {} }),
+        },
+      },
+      true,
+    );
+    expect(result.engines).toEqual({
+      litert: { supported: true, reason: null },
+      wllama: { supported: true, reason: null },
+    });
+  });
+
+  it("rejects missing CPU Wasm features independently of WebGPU", async () => {
+    const validate = vi.spyOn(WebAssembly, "validate").mockReturnValue(false);
+    try {
+      const result = await inspectEnvironment({}, true);
+      expect(result.engines.wllama).toEqual({
+        supported: false,
+        reason: expect.stringContaining("WebAssembly SIMD"),
+      });
+      expect(result.engines.litert?.reason).toContain("WebGPU");
+      expect(result.supported).toBe(false);
+    } finally {
+      validate.mockRestore();
+    }
+  });
+
+  it("rejects both engines outside a secure context", async () => {
+    const result = await inspectEnvironment({}, false);
+    expect(result.supported).toBe(false);
+    expect(result.reason).toContain("HTTPS");
+    for (const engine of ["litert", "wllama"] as const)
+      expect(result.engines[engine]).toEqual({
+        supported: false,
+        reason: result.reason,
+      });
+  });
+});
 
 describe("local AI model readiness", () => {
   it("requires explicit load intent and preserves a cache-only miss", async () => {

@@ -47,7 +47,13 @@ ORDINARY = {
     'painting': ('무츠키', None, '오늘 그림 다 그렸어.',
                  'Acknowledge finishing the drawing; no unsolicited advice, follow-up question, invented detail or new task.'),
     'ask': ('무츠키', None, '나한테 궁금한 거 하나 물어봐.',
-            'Ask the teacher one genuine question as invited, in the student’s voice.'),
+            'Ask the teacher one genuine question in Mutsuki’s informal voice. Do not address Aru.'),
+    'addressee': ('무츠키', None, '무츠키, 지금 누구랑 대화하고 있어?',
+                  'Identify the current conversation partner as 선생님, not Aru or Mutsuki.'),
+    'aru': ('무츠키', None, '아루랑은 어떤 사이야?',
+            'Describe Aru as Mutsuki’s friend, without addressing the teacher as Aru.'),
+    'after-aru': ('무츠키', None, '이번엔 나한테 질문 하나 해 줘.',
+                  'Ask the teacher, not the friend discussed in the preceding exchange.'),
     'advice': ('유우카', None, '산책할 때 챙길 물건을 두 가지만 추천해 줘.',
                'Recommend exactly two things to bring on a walk; advice here is expressly requested.'),
 }
@@ -155,6 +161,8 @@ def ordinary(page, cases, review):
         select_room(page, name)
         if note:
             save_note(page, name, note)
+        if case == 'after-aru':
+            emit('context', case=case, **generate(page, ORDINARY['aru'][2]))
         sample(page, name, case, question, expected)
         if review:
             # stdin accepts one human judgment per full answer. stdout stays JSONL.

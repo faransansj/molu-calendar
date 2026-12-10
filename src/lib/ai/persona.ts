@@ -236,8 +236,19 @@ export function referencePrefix(
   memories: PromptReference[],
   excerpts: PromptReference[],
   days?: readonly number[],
+  engine: EngineKind = "litert",
 ) {
   const timeline = days ? ["[대화 시점]", timelineText(days), ""] : [];
+  // Describe available evidence, not the user's intent. A blanket instruction
+  // to deny recall also makes Mi:dm deny facts from the current conversation.
+  if (engine === "wllama" && days && !memories.length && !excerpts.length) {
+    timeline.push(
+      days.length
+        ? "질문에서 말하는 시점과 기록의 시점이 다르면 그때의 대화는 확인할 수 없다. 기록에 있는 내용은 그 시점의 말로 답한다."
+        : "지난 대화를 물으면 기억나지 않는다고 답한다. 지금 처음 알려 주는 내용이나 새 질문에는 평소처럼 답한다.",
+      "",
+    );
+  }
   const references =
     memories.length || excerpts.length
       ? [
@@ -256,8 +267,9 @@ export function referenceChars(
   memories: PromptReference[],
   excerpts: PromptReference[],
   days?: readonly number[],
+  engine: EngineKind = "litert",
 ) {
-  return referencePrefix(memories, excerpts, days).length;
+  return referencePrefix(memories, excerpts, days, engine).length;
 }
 
 // Keep user-supplied data out of the system role and preserve Gemma's alternating turns.
@@ -271,7 +283,7 @@ export function chatMessagesWithReferences(
 ): PromptMessage[] | null {
   const base = chatMessagesFor(id, history, engine);
   if (!base) return null;
-  const prefix = referencePrefix(memories, excerpts, days);
+  const prefix = referencePrefix(memories, excerpts, days, engine);
   if (prefix) {
     const question = history.at(-1);
     if (question?.role !== "user") throw new TypeError("현재 질문이 없습니다.");

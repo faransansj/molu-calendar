@@ -58,17 +58,20 @@ describe("local AI preparation preflight", () => {
     },
   );
 
-  it("saves without loading an engine when WebGPU is unavailable", async () => {
+  it("reports a failed runtime check without trying to load the model", async () => {
     const { ai, worker } = setup();
-    vi.stubGlobal("navigator", {});
     try {
       const saving = ai.prepare("download");
       const [{ id, action }] = worker.postMessage.mock.lastCall!;
       expect(action).toBe("download");
       session.client.worker!.onmessage!({
-        data: { id, done: true, result: null },
+        data: {
+          id,
+          done: true,
+          error: { code: "webgpu_unsupported", message: "GPU unavailable" },
+        },
       } as MessageEvent);
-      await saving;
+      await expect(saving).rejects.toMatchObject({ code: "webgpu_unsupported" });
       expect(session.ready).toBe(false);
       expect(worker.postMessage).toHaveBeenCalledOnce();
     } finally {

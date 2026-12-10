@@ -1,6 +1,7 @@
 import { LITERT_CACHE, MODELS, errorWithCode, modelURL } from "./models.ts";
 import type { Model } from "./models.ts";
 import type { AIEvent, CacheResult, EventValue, LoadMode } from "./protocol.ts";
+import { chunkCache, usesModelChunks } from "./model-chunks.ts";
 
 interface CacheOptions {
   caches?: CacheStorage;
@@ -40,11 +41,15 @@ export async function inspectModelCaches({
   const bytes = Object.fromEntries(MODELS.map((model) => [model.id, 0]));
   if (!cacheStorage)
     throw new Error("이 브라우저에서 모델 캐시를 사용할 수 없습니다.");
-  if (!(await cacheStorage.keys()).includes(LITERT_CACHE))
-    return { counts, bytes };
-  const cache = await cacheStorage.open(LITERT_CACHE);
+  const cache = (await cacheStorage.keys()).includes(LITERT_CACHE)
+    ? await cacheStorage.open(LITERT_CACHE)
+    : undefined;
+  const chunked = usesModelChunks();
   for (const model of MODELS) {
-    const response = await cache.match(modelURL(model));
+    const url = modelURL(model);
+    const response =
+      (chunked ? await chunkCache(model.id).match(url) : undefined) ??
+      (await cache?.match(url));
     if (!validResponse(response, model)) continue;
     counts[model.id] = 1;
     bytes[model.id] = model.bytes;
@@ -65,6 +70,7 @@ export async function deleteModelCaches({
   if (!cacheStorage)
     throw new Error("이 브라우저에서 모델 캐시를 사용할 수 없습니다.");
   await withArtifactLock(model, locks, async () => {
+    if (usesModelChunks()) await chunkCache(model.id).deleteAll();
     if (!(await cacheStorage.keys()).includes(LITERT_CACHE)) return;
     const cache = await cacheStorage.open(LITERT_CACHE);
     const current = new URL(modelURL(model));
@@ -125,20 +131,40 @@ export async function loadModelStream(
   if (!cacheStorage)
     throw new Error("이 브라우저에서 모델 캐시를 사용할 수 없습니다.");
   const url = modelURL(model);
+  const chunks = usesModelChunks() ? chunkCache(model.id) : null;
   // CacheStorage.match does not even create an empty named cache on a miss.
   if (mode === "cache-only") {
-    const cached = await cacheStorage.match(url, { cacheName: LITERT_CACHE });
+    const cached =
+      (await chunks?.match(url)) ??
+      (await cacheStorage.match(url, { cacheName: LITERT_CACHE }));
     if (!validResponse(cached, model)) throw failure("model_not_cached");
     return cached.body;
   }
   return withArtifactLock(model, locks, async () => {
     const cache = await cacheStorage.open(LITERT_CACHE);
-    return downloadOrReuse(cache, model, url, emit, fetchModel, storage);
+    if (chunks) {
+      // Read existing Cache Storage artifacts without forcing a second copy.
+      const legacy = await cache.match(url);
+      if (validResponse(legacy, model)) return legacy.body;
+      if (legacy) await cache.delete(url);
+    }
+    return downloadOrReuse(
+      chunks ?? cache,
+      model,
+      url,
+      emit,
+      fetchModel,
+      storage,
+    );
   });
 }
 
 async function downloadOrReuse(
-  cache: Cache,
+  cache: {
+    match(url: string): Promise<Response | undefined>;
+    delete(url: string): Promise<unknown>;
+    put(url: string, response: Response): Promise<void>;
+  },
   model: Model,
   url: string,
   emit: (event: AIEvent["event"], value?: EventValue) => void,
@@ -147,7 +173,9 @@ async function downloadOrReuse(
 ) {
   const cached = await cache.match(url);
   if (validResponse(cached, model)) return cached.body;
-  if (cached) await cache.delete(url);
+  // An interrupted chunk write has no completion marker. Reclaim it before
+  // checking quota, not after starting another download.
+  if (cached || usesModelChunks()) await cache.delete(url);
 
   let estimate: StorageEstimate | undefined;
   try {

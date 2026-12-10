@@ -190,6 +190,7 @@ export function momoPromptPlan({
         selectedMemories,
         selectedExcerpts,
         timeline,
+        engine,
       );
       chars = Math.max(chars, prefix.length);
       tokens = Math.max(tokens, tokenBound(prefix, engine));
@@ -242,6 +243,7 @@ export function momoPromptPlan({
     selectedMemories,
     selectedExcerpts,
     historyDays,
+    engine,
   );
   refChars = prefix.length;
   refTokens = tokenBound(prefix, engine);

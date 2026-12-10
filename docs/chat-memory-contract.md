@@ -117,9 +117,15 @@ All versions enforce the prompt budget.
 
 ## Model cache and generation deadlines
 
-- Keep one streamed Cache Storage entry per pinned artifact in
-  `molu/litert-model-v1`. Do not buffer the whole model in JavaScript or clone/tee
-  the response. The browser may still stage Blobs or temporary disk copies.
+- Store one copy per pinned artifact. WebKit's ephemeral Cache Storage loses
+  entries on same-tab reload, so new WebKit downloads use 4 MiB byte-array
+  parts in a separate IndexedDB (`molu-model-files`). Publish the length marker
+  only after exact EOF and committed writes. A killed writer's unmarked parts
+  are not hits; retry or explicit deletion reclaims them. In a private session
+  this supports reload, not persistence after closing the session.
+- Other engines keep the streamed Cache Storage entry in `molu/litert-model-v1`.
+  Existing valid entries remain readable on WebKit. Neither path buffers the
+  entire model in JavaScript or clones/tees the download.
 - A cache hit requires a response body and the pinned `Content-Length`.
   Inspection is metadata-only, not a complete byte/hash integrity check, and is
   read-only. Cache-only loads must never fetch, including when another tab has
@@ -129,7 +135,7 @@ All versions enforce the prompt budget.
   512 MiB. Unavailable estimates
   do not block downloading. Origin quota is not physical free disk space; passing
   this check does not guarantee a successful write.
-- Require exact byte count at EOF, completed `Cache.put`, and a valid cache
+- Require exact byte count at EOF, completed storage write, and a valid cache
   re-read before loading the engine. At 100% received, show the saving notice
   until the write commits; received bytes alone do not mean the model is ready.
 - Preserve source-read failures as `download_failed` and size failures as
@@ -164,6 +170,11 @@ All versions enforce the prompt budget.
 Use the actual React app for storage, backup/import, paging, memory editing,
 cancellation/retry and stale-response checks. Report real GPU measurements
 separately from static checks.
+
+On Linux with WebKitWebDriver, use `uv run tools/test_webkit_model_cache.py http://127.0.0.1:8787`
+against the production preview. It downloads the pinned CPU Qwen in an ephemeral
+automation session and requires a cache-only model load after reload and a miss
+after explicit deletion.
 
 Run the cache-stream, client-deadline and Worker protocol regressions with
 `pnpm exec vitest run src/lib/ai/client.test.ts src/lib/ai/model-cache.test.ts src/workers/local-ai.worker.test.ts`.

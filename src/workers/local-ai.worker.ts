@@ -9,6 +9,7 @@ import {
   LITERT_ASSET_PATH,
   modelById,
   errorWithCode,
+  type EngineKind,
 } from "../lib/ai/models.ts";
 import {
   chatMessagesWithReferences,
@@ -47,6 +48,20 @@ let loaded: string | null = null;
 let liteRuntime:
   Awaited<ReturnType<typeof getOrLoadGlobalLiteRtLm>> | undefined;
 
+async function requireRuntime(kind: EngineKind) {
+  if (kind === "wllama") {
+    const reason = cpuRuntimeReason();
+    if (reason) throw errorWithCode("wasm_unsupported", reason);
+  } else {
+    const runtime = (await inspectEnvironment()).engines.litert;
+    if (!runtime?.supported)
+      throw errorWithCode(
+        "webgpu_unsupported",
+        runtime?.reason ?? "WebGPU 실행 환경을 확인해 주세요.",
+      );
+  }
+}
+
 async function unload() {
   if (engine?.kind === "wllama") await engine.runtime.exit();
   else await engine?.runtime.delete();
@@ -80,6 +95,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
     } else if (data.action === "download") {
       const model = modelById(data.modelId);
       if (!model) throw new Error("지원하지 않는 모델입니다.");
+      await requireRuntime(model.engine);
       const stream = await loadModelStream(model, emit, { mode: "download" });
       // The write and cache readback have finished. No engine consumes this reader.
       await stream.cancel();
@@ -93,21 +109,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
         data.mode === "cache-only"
           ? await loadModelStream(model, emit, { mode: "cache-only" })
           : null;
-      if (model.engine === "wllama") {
-        const reason = cpuRuntimeReason();
-        if (reason) throw errorWithCode("wasm_unsupported", reason);
-      } else {
-        // The Worker's adapter may differ from the page's adapter.
-        const environment = await inspectEnvironment();
-        const runtime = environment.engines.litert;
-        if (!runtime?.supported)
-          throw errorWithCode(
-            "webgpu_unsupported",
-            runtime?.reason ??
-              environment.reason ??
-              "WebGPU 실행 환경을 확인해 주세요.",
-          );
-      }
+      await requireRuntime(model.engine);
       await unload();
       const started = performance.now();
       const openStream = () =>
@@ -197,7 +199,12 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
           ),
           memories: memories.length,
           excerpts: excerpts.length,
-          referenceChars: referenceChars(memories, excerpts, historyDays),
+          referenceChars: referenceChars(
+            memories,
+            excerpts,
+            historyDays,
+            engine.kind,
+          ),
           promptChars: measurement.promptChars,
         });
       }

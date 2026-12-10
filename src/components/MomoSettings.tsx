@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChatTranscript } from "../lib/chat/transcript.ts";
 import { BUNDLE_MAX_BYTES } from "../lib/chat/store.ts";
 import { momoSupportsAI } from "../lib/chat/prompt.ts";
 import { useLocalAI } from "../hooks/useLocalAI.ts";
-import { MODELS } from "../lib/ai/models.ts";
+import { inspectEnvironment, type Environment } from "../lib/ai/client.ts";
+import { CPU_MODEL_ID, MODELS } from "../lib/ai/models.ts";
 import { cx } from "../lib/cx.ts";
 import type { Student } from "../lib/chat/students.ts";
 import { sitePath } from "../lib/urls.ts";
@@ -85,7 +86,26 @@ function AISection({ students }: { students: Student[] }) {
     });
   };
   const { model } = ai;
-  const canLoad = model.engine === "wllama" || !!navigator.gpu;
+  const [env, setEnv] = useState<Environment | null>(null);
+  const onEnvironment = useEffectEvent((result: Environment) => {
+    setEnv(result);
+    if (
+      model.engine === "litert" &&
+      !result.engines.litert?.supported &&
+      result.engines.wllama?.supported
+    )
+      ai.selectModel(CPU_MODEL_ID);
+  });
+  useEffect(() => {
+    let active = true;
+    void inspectEnvironment().then((result) => {
+      if (active) onEnvironment(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const runtime = env?.engines[model.engine];
   const status = ai.ready
     ? "준비됨 · 이 탭에서 바로 답장해요"
     : ai.loading
@@ -132,13 +152,19 @@ function AISection({ students }: { students: Student[] }) {
         )}
         <Row
           title={<label htmlFor="ai-model">답장 모델</label>}
-          detail="Firefox에서는 WebGPU 설정을 바꾸지 않아도 CPU 모델로 답장할 수 있어요."
+          detail={
+            !env
+              ? "실행 환경을 확인하고 있어요."
+              : !env.engines.litert?.supported
+                ? "사용 가능한 WebGPU가 없어요. CPU 모델을 선택해 주세요."
+                : "이 기기에서 사용할 답장 모델을 선택해 주세요."
+          }
         >
           <select
             id="ai-model"
             className={field}
             value={model.id}
-            disabled={ai.busy}
+            disabled={ai.busy || !env}
             onChange={(event) => {
               setError("");
               ai.selectModel(event.target.value);
@@ -179,7 +205,7 @@ function AISection({ students }: { students: Student[] }) {
               </button>
             ) : (
               !ai.ready &&
-              (!ai.cached || canLoad) && (
+              runtime?.supported && (
                 <button
                   type="button"
                   className={cx(primaryButton, smallButton)}
@@ -204,10 +230,9 @@ function AISection({ students }: { students: Student[] }) {
           {error}
         </Notice>
       )}
-      {!canLoad && (
+      {runtime?.reason && (
         <p className="mt-2.5 text-xs/[1.65] text-muted">
-          이 브라우저에서는 WebGPU 모델을 실행할 수 없어요. 답장 모델을 CPU로
-          바꿔 주세요. 저장된 WebGPU 모델은 직접 삭제하기 전까지 남아요.
+          {runtime.reason}
         </p>
       )}
       <p className="mt-2.5 text-xs/[1.65] text-muted">

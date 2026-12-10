@@ -268,7 +268,7 @@ describe("React chat to upstream Worker prompt boundary", () => {
     expect(base.fixedChars).toBeLessThan(400);
     const prefixTokens = (days: number[]) =>
       measurePrompt(
-        [{ role: "user", content: referencePrefix([], [], days) }],
+        [{ role: "user", content: referencePrefix([], [], days, engine) }],
         engine,
       ).inputTokenBound -
       measurePrompt([{ role: "user", content: "" }], engine).inputTokenBound;

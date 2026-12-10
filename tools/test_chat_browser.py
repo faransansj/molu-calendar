@@ -11,7 +11,7 @@ import shutil
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from probe_browser_gemma import ARTIFACT, open_room
+from probe_browser_ai import MODELS, open_room
 
 
 def button(page, name):
@@ -29,7 +29,8 @@ def main():
         browser = pw.chromium.launch(executable_path=args.executable)
         ctx = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
         model_gets = []
-        ctx.on('request', lambda r: model_gets.append(r.url) if ARTIFACT in r.url else None)
+        filenames = {filename for filename, _ in MODELS.values()}
+        ctx.on('request', lambda r: model_gets.append(r.url) if r.method == 'GET' and urlsplit(r.url).path.rsplit('/', 1)[-1] in filenames else None)
         a, b = ctx.new_page(), ctx.new_page()
         memory = '독서 모임은 금요일 오후 일곱 시예요.'
         try:

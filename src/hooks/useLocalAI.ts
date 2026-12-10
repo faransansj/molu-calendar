@@ -64,8 +64,6 @@ export function useLocalAI() {
             };
             if (mode === "download") {
               await client.request("download", { modelId }, { onEvent });
-              if (modelById(modelId)?.engine === "litert" && !navigator.gpu)
-                return;
             }
             await client.request(
               "load",

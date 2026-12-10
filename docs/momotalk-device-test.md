@@ -4,11 +4,17 @@
 
 ## 휴대폰에서 접근할 HTTPS 환경
 
-1. PC와 기기를 같은 신뢰할 수 있는 테스트 LAN에 연결한다. 테스트 전용 체크아웃에서 `git switch test/momotalk-devices` 후 `nix develop`, `pnpm install --frozen-lockfile`, `pnpm build`를 실행한다. `git rev-parse HEAD`를 기록한다.
+1. PC와 기기를 같은 신뢰할 수 있는 테스트 LAN에 연결한다. 테스트 전용 체크아웃에서 `git switch test/momotalk-devices` 후 `nix develop`, `pnpm install --frozen-lockfile`, `pnpm build`를 실행한다. `git rev-parse HEAD`를 기록하고 `LAN_IP`를 PC의 테스트 인터페이스 주소로 설정한다.
 2. 테스트 PC의 **LAN IP가 SAN에 포함된**, 테스트 기기가 신뢰하는 인증서를 준비한다. 예: mkcert가 있는 PC에서 `mkcert -cert-file /tmp/molu-cert.pem -key-file /tmp/molu-key.pem "$LAN_IP"`. 휴대폰에는 `mkcert -CAROOT` 안의 **rootCA.pem만** 테스트용으로 설치한다. iOS는 인증서 신뢰 설정에서 전체 신뢰도 켠다. CA 개인키와 서버 개인키는 전송하거나 커밋하지 않는다.
 3. 아래에서 `LAN_IP`는 PC의 실제 테스트 인터페이스 주소로 설정한다. 운영 자격증명이 없는 체크아웃에서 로컬 D1/R2로만 실행한다. 공용망에 노출하거나 `--remote` 또는 `deploy`를 쓰지 않는다.
 
 ```sh
+# 새 체크아웃에 한해: 운영 데이터 없이 로컬 달력 초기화
+mkdir -p .calendar
+printf '%s\n' '{"publication":null,"overrides":[]}' > .calendar/null.json
+SITE_URL="https://$LAN_IP:8787" pnpm calendar:init --local \
+  --feed public/data/events.json --published .calendar/null.json
+
 pnpm preview --ip "$LAN_IP" --port 8787 --local-protocol https \
   --https-key-path /tmp/molu-key.pem --https-cert-path /tmp/molu-cert.pem \
   --inspector-ip 127.0.0.1

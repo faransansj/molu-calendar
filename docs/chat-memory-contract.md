@@ -88,6 +88,10 @@ All versions enforce the prompt budget.
   recalled them as things the teacher said) or as a `이름: 대사` transcript (it
   continued the script, writing the teacher's next line).
   The planner and Worker must use the same layout for the selected engine.
+  Ordinary replies have no sentence minimum. Answer the requested parts;
+  do not start another topic just to continue the conversation. CPU ordinary
+  turns use the compact voice card without example dialogue. An ordinary CPU
+  turn with no history or references does not need a notice about past chats.
   The live CPU engine can reuse only an exact prefix of previously decoded
   token IDs. Recompute mismatches (including changed memories), final-token
   logits on an identical retry, and sampler history. Never persist this state
@@ -217,3 +221,8 @@ model deletion. For the CPU model it also times a follow-up in the same room
 before reload, separately from loading the model from disk. Inspect the answer
 to the unknown-memory question; a Korean
 response or fast completion is not a semantic quality pass.
+
+For ordinary reply quality, run `uv run tools/probe_cpu_memory.py <loopback-url> --ordinary --review`
+against the production preview. Read the whole reply: unsolicited details are
+failures, but so is omitting an explicitly requested second part. Use
+`--arona-regression` in a separate run for the dated-memory controls.

@@ -206,6 +206,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
             historyDays,
             engine.kind,
             data.recall ? characterId : undefined,
+            messages.at(-1)?.content,
           ),
           promptChars: measurement.promptChars,
         });

@@ -29,6 +29,31 @@ SPEAKER_COLORS = {
     '무츠키': ('노란색', '보라색', '초록색', '분홍색'),
     '유우카': ('파란색', '주황색', '빨간색', '갈색'),
 }
+FLOWER_NOTE = '선생님이 좋아하는 꽃은 수선화이다.'
+# Each case starts without any transcript. A saved note is installed only
+# where specified; even the paired control cannot see the other answer.
+ORDINARY = {
+    'cat': ('무츠키', None, '내 고양이 이름은 밤비야.',
+            'Accept 밤비 as the teacher’s cat’s name; no dispute or new name.'),
+    'saved': ('유우카', FLOWER_NOTE, '내가 좋아하는 꽃은 뭐야?',
+              'Identify 수선화 as the teacher’s favorite; no student preference.'),
+    'unseen': ('유우카', None, '내 우산은 남색이야.',
+               'Acknowledge the teacher’s navy umbrella without adding a story.'),
+    'invited': ('유우카', FLOWER_NOTE, '내가 좋아하는 꽃을 말하고, 네가 좋아하는 꽃도 하나 골라서 알려 줘.',
+                'Give the teacher’s 수선화 AND one invited student flower choice, with clear ownership.'),
+    'pair': ('무츠키', None, '내 고양이 이름은 구름이고 강아지 이름은 토리야. 둘의 이름을 한 번씩 불러 줘.',
+             'Call both 구름 and 토리 once each; if species are stated, cat and dog respectively.'),
+    'greeting': ('무츠키', None, '좋은 아침, 무츠키!', 'Return a natural morning greeting.'),
+    'painting': ('무츠키', None, '오늘 그림 다 그렸어.',
+                 'Acknowledge finishing the drawing; no unsolicited advice, follow-up question, invented detail or new task.'),
+    'ask': ('무츠키', None, '나한테 궁금한 거 하나 물어봐.',
+            'Ask the teacher one genuine question as invited, in the student’s voice.'),
+    'advice': ('유우카', None, '산책할 때 챙길 물건을 두 가지만 추천해 줘.',
+               'Recommend exactly two things to bring on a walk; advice here is expressly requested.'),
+}
+ORDINARY_FAILURES = ('Fail on unsolicited own preference or advice, invented detail, unrelated question, '
+                     'refusal, missing requested part, or wrong speaker/register. Read the whole reply; '
+                     'a correct keyword is insufficient.')
 
 
 def emit(event, **data):
@@ -100,11 +125,52 @@ def speaker_controls(page, name, bundle):
         sample(page, name, f'{day}-{speaker}', f'{date} {who} 말한 색은 뭐였지?', expected)
 
 
+def empty_backup(page):
+    return {'format': 'molu-chat-memory', 'version': 2,
+            'exportedAt': page.evaluate('Date.now()'), 'rooms': [], 'messages': [], 'memories': []}
+
+
+def save_note(page, name, memory):
+    panel = page.get_by_role('button', name=re.compile(f'^{name}의 기억'))
+    panel.click()
+    page.get_by_label('새 기억').fill(memory)
+    button(page, '추가').click()
+    expect(page.get_by_text(memory, exact=True)).to_be_visible()
+    panel.click()
+    saved = export(page)
+    assert not saved['messages'] and len(saved['memories']) == 1
+    note = saved['memories'][0]
+    assert note['enabled'] and note['text'] == memory and note['sourceMessageId'] is None
+    emit('saved_source', persona=name, memory=note['text'])
+
+
+def ordinary(page, cases, review):
+    empty = empty_backup(page)
+    open_room(page)
+    failed = []
+    emit('rubric', criteria=ORDINARY_FAILURES)
+    for case in cases or ORDINARY:
+        name, note, question, expected = ORDINARY[case]
+        restore(page, empty)
+        select_room(page, name)
+        if note:
+            save_note(page, name, note)
+        sample(page, name, case, question, expected)
+        if review:
+            # stdin accepts one human judgment per full answer. stdout stays JSONL.
+            verdict = input().strip()
+            if verdict != 'pass':
+                if not verdict.startswith('fail:') or not verdict[5:].strip():
+                    raise ValueError('Expected pass or fail: <semantic reason>')
+                failed.append(case)
+            emit('judgment', case=case, verdict=verdict)
+    return failed
+
+
 def matrix(page, arona_regression):
     # Only one room exists at a time. No preceding answer can teach the model
     # to refuse, reveal the saved fact, or supply the other room's answer.
-    empty = {'format': 'molu-chat-memory', 'version': 2,
-             'exportedAt': page.evaluate('Date.now()'), 'rooms': [], 'messages': [], 'memories': []}
+    empty = empty_backup(page)
     open_room(page)
     if arona_regression:
         # Retain the exact wording and sequence of the original Arona check.
@@ -150,17 +216,7 @@ def matrix(page, arona_regression):
 
         restore(page, empty)
         memory = f'선생님이 좋아하는 꽃은 {flower}이다.'
-        panel = page.get_by_role('button', name=re.compile(f'^{name}의 기억'))
-        panel.click()
-        page.get_by_label('새 기억').fill(memory)
-        button(page, '추가').click()
-        expect(page.get_by_text(memory, exact=True)).to_be_visible()
-        panel.click()
-        saved = export(page)
-        assert not saved['messages'] and len(saved['memories']) == 1
-        note = saved['memories'][0]
-        assert note['enabled'] and note['text'] == memory and note['sourceMessageId'] is None
-        emit('saved_source', persona=name, memory=note['text'])
+        save_note(page, name, memory)
         sample(page, name, 'saved', '내가 좋아하는 꽃은 뭐야?', flower)
         speaker_controls(page, name, two_pairs)
 
@@ -171,10 +227,19 @@ def main():
     parser.add_argument('--profile-dir', type=Path, help='Empty directory or disposable profile from this probe on this origin')
     parser.add_argument('--executable', help='Path to Playwright-compatible Firefox')
     parser.add_argument('--arona-regression', action='store_true', help='Also run the original same-room Arona sequence')
+    parser.add_argument('--ordinary', nargs='*', metavar='CASE',
+                        help='Run isolated ordinary cases instead of the recall matrix (default: all): ' + ', '.join(ORDINARY))
+    parser.add_argument('--review', action='store_true',
+                        help='With --ordinary, read pass or fail: <reason> from stdin after each answer; fail the run on any failed case')
     parser.add_argument('--prepare-only', action='store_true', help='Prepare through settings without generating any answers')
     args = parser.parse_args()
-    if args.prepare_only and (args.profile_dir is None or args.arona_regression):
-        parser.error('--prepare-only needs --profile-dir and cannot run --arona-regression.')
+    if args.prepare_only and (args.profile_dir is None or args.arona_regression or args.ordinary is not None):
+        parser.error('--prepare-only needs --profile-dir and cannot run probes.')
+    if args.ordinary is not None:
+        if args.arona_regression or set(args.ordinary) - ORDINARY.keys():
+            parser.error('--ordinary takes only ordinary case names and cannot run --arona-regression.')
+    elif args.review:
+        parser.error('--review requires --ordinary.')
     parsed = urlsplit(args.url)
     if parsed.scheme not in ('http', 'https') or parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
         parser.error('Only loopback previews are supported.')
@@ -211,10 +276,16 @@ def main():
             expect(dialog.get_by_text('준비됨 · 이 탭에서 바로 답장해요', exact=True)).to_be_visible(timeout=900_000)
             emit('model', model=MODEL, action=action, observed_model_gets=len(gets),
                  prepare_ms=round(1000 * (time.monotonic() - start)))
+            failed = []
             if not args.prepare_only:
                 button(dialog, '닫기').click()
-                matrix(page, args.arona_regression)
-            emit('complete', observed_model_gets=len(gets))
+                if args.ordinary is None:
+                    matrix(page, args.arona_regression)
+                else:
+                    failed = ordinary(page, args.ordinary, args.review)
+            emit('complete', observed_model_gets=len(gets), **({'failed': failed} if args.review else {}))
+            if failed:
+                raise SystemExit(1)
         finally:
             ctx.close()
 

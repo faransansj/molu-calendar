@@ -29,6 +29,16 @@ const pastContext =
   /지난|저번|이전|전에|아까|오늘|어제|그[저]?께|그제|\d+\s*일\s*전/;
 const relativeDate = /그저께|그제|어제|오늘|(\d+)\s*일\s*전|지난\s*주/g;
 
+export function isRecallQuestion(text: string) {
+  return (
+    (pastSpeech.test(text) ||
+      (pastContext.test(text) && /기억|대화|발언|이야기|얘기/.test(text))) &&
+    /[?？]|(?:뭐|무엇|무슨|누가|언제|어디|어떤|기억나|기억해\s*$|알려\s*줘|말해\s*줘|찾아\s*줘|인용해\s*줘)/.test(
+      text,
+    )
+  );
+}
+
 // A date on its own (e.g. today's schedule) is not a request for a transcript.
 export function recallScope(
   characterId: string,
@@ -38,18 +48,7 @@ export function recallScope(
   // Enable this CPU layout only for personas with a passing paired
   // Firefox evaluation. Applying it globally regressed Arona's recall.
   if (characterId !== "Mutsuki" && characterId !== "Yuuka") return null;
-  if (
-    !pastSpeech.test(text) &&
-    !(pastContext.test(text) && /기억|대화|발언|이야기|얘기/.test(text))
-  )
-    return null;
-  // A new statement about the past is not itself a lookup.
-  if (
-    !/[?？]|(?:뭐|무엇|무슨|누가|언제|어디|어떤|기억나|기억해\s*$|알려\s*줘|말해\s*줘|찾아\s*줘|인용해\s*줘)/.test(
-      text,
-    )
-  )
-    return null;
+  if (!isRecallQuestion(text)) return null;
   const scope: RecallScope = {};
   const dates = [...text.matchAll(relativeDate)];
   // For comparisons retain each dated line rather than silently picking the first date.

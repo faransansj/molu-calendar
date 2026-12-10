@@ -185,6 +185,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
               excerpts,
               engine.kind,
               historyDays,
+              data.recall,
             );
       if (!chatMessages) throw new Error("지원하지 않는 캐릭터입니다.");
       const measurement = measurePrompt(chatMessages, engine.kind);
@@ -204,6 +205,7 @@ self.onmessage = async ({ data: raw }: MessageEvent<unknown>) => {
             excerpts,
             historyDays,
             engine.kind,
+            data.recall ? characterId : undefined,
           ),
           promptChars: measurement.promptChars,
         });

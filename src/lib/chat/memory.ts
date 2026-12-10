@@ -155,8 +155,8 @@ export function filterMemories<T extends Pick<Memory, "text">>(
   );
 }
 
-export function selectMemories<
-  T extends Pick<Memory, "id" | "roomId" | "text"> &
+export function rankMemories<
+  T extends Pick<Memory, "sourceMessageId" | "roomId" | "text"> &
     Partial<Pick<Memory, "enabled" | "expiresAt" | "updatedAt">>,
 >(
   memories: T[],
@@ -164,14 +164,12 @@ export function selectMemories<
     roomId,
     query,
     now = Date.now(),
-    limit = MEMORY_LIMIT,
-    charBudget = MEMORY_CHAR_BUDGET,
+    excludedIds,
   }: {
     roomId: string;
     query?: string;
     now?: number;
-    limit?: number;
-    charBudget?: number;
+    excludedIds: ReadonlySet<string>;
   },
 ) {
   if (!Array.isArray(memories))
@@ -180,36 +178,24 @@ export function selectMemories<
     throw new TypeError("대화방 ID가 필요합니다.");
   if (!Number.isSafeInteger(now) || now < 0)
     throw new TypeError("기준 시각이 올바르지 않습니다.");
-  const scoped = memories.filter(
-    (memory) =>
-      memory &&
-      memory.roomId === roomId &&
-      memory.enabled !== false &&
-      (memory.expiresAt === null ||
-        memory.expiresAt === undefined ||
-        memory.expiresAt > now),
-  );
-  const scored = scoped.map((memory) => ({
-    memory,
-    score: query ? relevance(query, memory.text) : 1,
-  }));
-  // 흔한 단어만 겹치는 기억이 예산을 차지하지 않도록 최상위 점수의 80%를 하한으로 둔다.
-  const best = scored.reduce((max, entry) => Math.max(max, entry.score), 0);
-  const floor = query ? Math.max(MIN_SCORE, best * 0.8) : 0;
-  const selected = [];
-  let used = 0;
-  for (const entry of scored.sort(
+  const scored: { memory: T; score: number }[] = [];
+  for (const memory of memories) {
+    if (
+      !memory ||
+      memory.roomId !== roomId ||
+      memory.enabled === false ||
+      (memory.sourceMessageId && excludedIds.has(memory.sourceMessageId)) ||
+      (memory.expiresAt != null && memory.expiresAt <= now)
+    )
+      continue;
+    const score = query ? relevance(query, memory.text) : 1;
+    if (score >= MIN_SCORE) scored.push({ memory, score });
+  }
+  return scored.sort(
     (a, b) =>
       b.score - a.score ||
       (b.memory.updatedAt ?? 0) - (a.memory.updatedAt ?? 0),
-  )) {
-    if (query && entry.score < floor) continue;
-    if (selected.length >= limit) break;
-    if (used + entry.memory.text.length > charBudget) continue;
-    selected.push(entry.memory);
-    used += entry.memory.text.length;
-  }
-  return selected;
+  );
 }
 
 // 현재 질문과 최근 대화는 프롬프트에 이미 있으므로 발췌로 중복하지 않는다.
@@ -219,10 +205,12 @@ export function selectExcerpts(
     currentId = null,
     recentIds = [],
     excludedIds = new Set<string>(),
+    quoteDay,
   }: {
     currentId?: string | null;
-    recentIds?: string[];
+    recentIds?: Iterable<string>;
     excludedIds?: ReadonlySet<string>;
+    quoteDay?: ((message: ChatMessage) => number | null) | undefined;
   } = {},
 ) {
   if (!Array.isArray(hits)) throw new TypeError("검색 결과가 배열이 아닙니다.");
@@ -238,6 +226,8 @@ export function selectExcerpts(
       excludedIds.has(message.id)
     )
       continue;
+    const day = quoteDay?.(message);
+    if (day === null) continue;
     const text = message.text.slice(0, EXCERPT_LIMITS.itemChars).trim();
     if (!text || used + text.length > EXCERPT_LIMITS.chars) continue;
     chosen.push({
@@ -247,6 +237,7 @@ export function selectExcerpts(
       speakerId: message.speakerId,
       speakerType: message.speakerType,
       sourceKind: message.sourceKind,
+      ...(day === undefined ? {} : { daysAgo: day }),
     });
     used += text.length;
     seen.add(message.id);

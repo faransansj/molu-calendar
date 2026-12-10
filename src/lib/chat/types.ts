@@ -107,7 +107,10 @@ type SourceReference = Pick<
   ChatMessage,
   "id" | "text" | "speakerType" | "speakerId" | "sourceKind"
 >;
-export type QuoteReference = SourceReference & { kind: "quote" };
+export type QuoteReference = SourceReference & {
+  kind: "quote";
+  daysAgo?: number | undefined;
+};
 export type Reference =
   | { id: string; text: string; kind: "user-confirmed" }
   | (SourceReference & { kind: "edited-note" })
@@ -121,6 +124,7 @@ export type ConversationMessage = PromptMessage & {
 };
 export type PromptHistory = Pick<
   ChatMessage,
+  | "speakerId"
   | "id"
   | "text"
   | "speakerType"

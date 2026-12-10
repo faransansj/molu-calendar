@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RecallLine } from "./recall.ts";
 import type {
   ConversationMessage,
   QuoteReference,
@@ -30,6 +31,7 @@ export interface WorkerPayloads {
     memories?: Reference[];
     excerpts?: QuoteReference[];
     historyDays?: number[];
+    recall?: RecallLine[];
   };
 }
 export interface CacheResult {
@@ -102,15 +104,25 @@ const generateFields = z.object({
     .array(z.number().int().min(0).max(100_000))
     .max(MOMO_HISTORY_TURNS)
     .optional(),
+  recall: z
+    .array(
+      conversationSchema.extend({ day: z.number().int().min(0).max(100_000) }),
+    )
+    .max(2 * MOMO_HISTORY_TURNS)
+    .optional(),
 });
 // Zod 4 cannot extend a refined object, so both variants refine the same base.
 const historyDaysMatch = ({
   messages,
   historyDays,
+  recall,
 }: {
   messages: unknown[];
   historyDays?: number[] | undefined;
-}) => !historyDays || historyDays.length === (messages.length - 1) / 2;
+  recall?: unknown[] | undefined;
+}) =>
+  (!recall || messages.length === 1) &&
+  (!historyDays || historyDays.length === (messages.length - 1) / 2);
 const generateRequest = generateFields.refine(historyDaysMatch, {
   path: ["historyDays"],
 });

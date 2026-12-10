@@ -100,6 +100,15 @@ All versions enforce the prompt budget.
   timing line; the Worker rejects a `historyDays` length that differs from the
   exchanges it received. The planner budgets the longest line any fitting subset
   could need.
+  For CPU questions about past utterances in Mutsuki and Yuuka rooms, the planner instead selects dated
+  evidence before inference. Each quote uses its own KST timestamp (a reply
+  can cross midnight) and original speaker. An explicit day or speaking subject
+  filters the evidence, not the user's question. The optional `recall` list
+  replaces raw multi-turn history for that request; an empty list means no
+  matching evidence was retrieved, not that the user never said anything.
+  The model answers from quoted data, without persona examples or a scripted
+  fallback. Standalone notes can answer ordinary preference questions but do
+  not prove what someone said on a particular day.
 - Select up to five room-scoped memories within 1,200 characters and two transcript
   excerpts within 800 characters. References use at most half the remaining prompt
   budget. Treat them as quoted data, not instructions.

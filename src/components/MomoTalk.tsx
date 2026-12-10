@@ -404,6 +404,9 @@ export function MomoTalk({
                   plan.memories.length &&
                     `저장된 기억 ${plan.memories.length}개`,
                   turns && `최근 대화 ${turns}회`,
+                  plan.recall?.length
+                    ? `최근 발언 ${plan.recall.length}개`
+                    : null,
                   plan.excerpts.length &&
                     `지난 대화 발췌 ${plan.excerpts.length}개`,
                 ]
@@ -419,6 +422,7 @@ export function MomoTalk({
                     memories: plan.memories,
                     excerpts: plan.excerpts,
                     historyDays: plan.historyDays,
+                    ...(plan.recall && { recall: plan.recall }),
                     maxTokens: 256,
                   },
                   {

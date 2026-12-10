@@ -1,9 +1,19 @@
+import { QUERY_MAX_LENGTH, relevance } from "./memory.ts";
 import {
   chatMessagesFor,
+  chatMessagesWithReferences,
+  EMPTY_RECALL,
+  recallLineText,
   personaById,
   referencePrefix,
 } from "../ai/persona.ts";
 import { CPU_MODEL_CONTEXT, MODEL_CONTEXT } from "../ai/models.ts";
+import {
+  inRecallScope,
+  recallRole,
+  recallScope,
+  type RecallLine,
+} from "../ai/recall.ts";
 import { DAY_MS, dateKey } from "../calendar/calendar.ts";
 import type { EngineKind } from "../ai/models.ts";
 import type {
@@ -168,6 +178,117 @@ export function momoPromptPlan({
   if (!Number.isInteger(turns) || turns < 1 || turns > MOMO_HISTORY_TURNS)
     throw new TypeError("최근 왕복 수가 올바르지 않습니다.");
   const current: ConversationMessage = { role: "user", content: text };
+  const pairs = completedExchanges(history, excludedIds).slice(-turns);
+  const scope = engine === "wllama" && recallScope(characterId, text, now);
+  if (scope) {
+    const messages = [current];
+    const recall: RecallLine[] = [];
+    const selectedMemories: QuoteReference[] = [];
+    const selectedExcerpts: QuoteReference[] = [];
+    const persona = personaById(characterId);
+    if (!persona) throw new Error("지원하지 않는 AI 캐릭터예요.");
+    const base = chatMessagesWithReferences(
+      characterId,
+      messages,
+      [],
+      [],
+      engine,
+      [],
+      recall,
+    )!;
+    const initial = measurePrompt(base, engine);
+    // Charge each escaped and labelled line exactly once. The first line
+    // replaces the empty-result marker; subsequent lines add one newline.
+    const fixedChars = initial.promptChars - EMPTY_RECALL.length;
+    const fixedTokens =
+      initial.inputTokenBound - tokenBound(EMPTY_RECALL, engine);
+    let chars = 0,
+      tokens = 0;
+    const admit = (
+      day: number,
+      role: ConversationMessage["role"],
+      content: string,
+      fraction: number,
+    ) => {
+      if (!inRecallScope(scope, day, role)) return false;
+      const line = recallLineText(persona.name, day, role, content);
+      const nextChars = chars + (chars ? 1 : 0) + line.length;
+      const nextTokens = tokens + (chars ? 1 : 0) + tokenBound(line, engine);
+      if (
+        nextChars > (budget - fixedChars) * fraction ||
+        nextTokens >
+          (contextTokens[engine] - OUTPUT_RESERVE - fixedTokens) * fraction
+      )
+        return false;
+      chars = nextChars;
+      tokens = nextTokens;
+      return true;
+    };
+    for (const [candidates, selected] of [
+      [memories, selectedMemories],
+      [excerpts, selectedExcerpts],
+    ] as const) {
+      for (const ref of candidates) {
+        if (ref.kind !== "quote" || ref.daysAgo === undefined) continue;
+        const role = recallRole(ref, characterId);
+        if (role && admit(ref.daysAgo, role, ref.text, 0.5)) selected.push(ref);
+      }
+    }
+    const referenceChars = chars;
+    // When a speaker made several statements on the requested day, an
+    // unrelated earlier question can drown out the actual source in Mi:dm.
+    // Apply the same relative relevance floor used for saved memories. Open
+    // comparisons and untargeted history summaries retain all eligible lines.
+    const scores = new Map<PromptHistory, number>();
+    let best = 0;
+    if (scope.speaker && scope.day !== undefined && pairs.length > 1) {
+      const query = text.slice(0, QUERY_MAX_LENGTH).trim();
+      for (const { question, answer } of pairs) {
+        const msg = scope.speaker === "user" ? question : answer;
+        if (
+          recallRole(msg, characterId) !== scope.speaker ||
+          daysAgo(msg.createdAt, now) !== scope.day
+        )
+          continue;
+        const score = relevance(query, msg.text);
+        scores.set(msg, score);
+        best = Math.max(best, score);
+      }
+    }
+    let droppedTurns = 0;
+    for (let i = pairs.length - 1; i >= 0; i--) {
+      const { question, answer } = pairs[i]!;
+      const before = recall.length;
+      for (const msg of [answer, question]) {
+        if ((scores.get(msg) ?? best) < best * 0.8) continue;
+        const role = recallRole(msg, characterId);
+        if (!role) continue;
+        const day = daysAgo(msg.createdAt, now);
+        if (admit(day, role, msg.text, 1))
+          recall.unshift({ day, role, content: msg.text });
+      }
+      if (before === recall.length) droppedTurns++;
+    }
+    const promptChars = fixedChars + (chars || EMPTY_RECALL.length);
+    const inputTokenBound =
+      fixedTokens + (tokens || tokenBound(EMPTY_RECALL, engine));
+    return {
+      messages,
+      recall,
+      historyDays: [],
+      memories: selectedMemories,
+      excerpts: selectedExcerpts,
+      fixedChars: fixedChars - text.length,
+      referenceChars,
+      historyChars: chars - referenceChars,
+      promptChars,
+      inputTokenBound,
+      droppedTurns,
+      fits:
+        promptChars <= budget &&
+        inputTokenBound + OUTPUT_RESERVE <= contextTokens[engine],
+    };
+  }
   const base = chatMessagesFor(characterId, [current], engine);
   if (!base) throw new Error("지원하지 않는 AI 캐릭터예요.");
   const initial = measurePrompt(base, engine);
@@ -175,7 +296,6 @@ export function momoPromptPlan({
   const availableChars = budget - initial.promptChars;
   const availableTokens =
     contextTokens[engine] - OUTPUT_RESERVE - initial.inputTokenBound;
-  const pairs = completedExchanges(history, excludedIds).slice(-turns);
   const days = pairs.map(({ question }) => daysAgo(question.createdAt, now));
   // The timeline names only the exchanges that fit, which are the newest k of
   // `pairs`. Reserve the longest of those variants while choosing references.

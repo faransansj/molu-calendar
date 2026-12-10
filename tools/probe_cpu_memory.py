@@ -25,6 +25,10 @@ from probe_browser_ai import MODELS, generate, open_room, rows
 MODEL = 'Midm-2.0-Mini-Instruct-Q4_0'
 DAY_MS = 86_400_000
 PERSONAS = [('무츠키', '밤비', '라일락'), ('유우카', '호두', '수선화')]
+SPEAKER_COLORS = {
+    '무츠키': ('노란색', '보라색', '초록색', '분홍색'),
+    '유우카': ('파란색', '주황색', '빨간색', '갈색'),
+}
 
 
 def emit(event, **data):
@@ -75,12 +79,46 @@ def select_room(page, name):
     expect(button(page, name + ' 프로필')).to_be_visible()
 
 
+def speaker_controls(page, name, bundle):
+    # Controlled backup, not a claim about what the live model said. Retain
+    # real IDs, room, roles, sequence and reply links for two complete pairs.
+    messages = bundle['messages']
+    assert [m['sourceKind'] for m in messages] == ['user-input', 'model-output'] * 2
+    colors = SPEAKER_COLORS[name]
+    now = page.evaluate('Date.now()')
+    kst_day = (now + 9 * 3_600_000) // DAY_MS
+    kst_midnight = kst_day * DAY_MS - 9 * 3_600_000
+    for i, (message, color) in enumerate(zip(messages, colors, strict=True)):
+        message['createdAt'] = kst_midnight - (1 - i // 2) * DAY_MS + i
+        message['text'] = f'{color}을 골랐어.' if i % 2 == 0 else f'{color}을 골랐어요, 선생님.'
+    emit('speaker_fixture', persona=name, messages=messages)
+    for i, expected in enumerate(colors):
+        date, day = ('어제', 'yesterday') if i < 2 else ('오늘', 'today')
+        who, speaker = ('내가', 'teacher') if i % 2 == 0 else ('네가', 'student')
+        restore(page, bundle)  # No preceding answer or probe question as a hint.
+        assert (page.evaluate('Date.now()') + 9 * 3_600_000) // DAY_MS == kst_day, 'KST day changed'
+        sample(page, name, f'{day}-{speaker}', f'{date} {who} 말한 색은 뭐였지?', expected)
+
+
 def matrix(page, arona_regression):
     # Only one room exists at a time. No preceding answer can teach the model
     # to refuse, reveal the saved fact, or supply the other room's answer.
     empty = {'format': 'molu-chat-memory', 'version': 2,
              'exportedAt': page.evaluate('Date.now()'), 'rooms': [], 'messages': [], 'memories': []}
     open_room(page)
+    if arona_regression:
+        # Retain the exact wording and sequence of the original Arona check.
+        restore(page, empty)
+        select_room(page, '아로나')
+        for case, question, expected in (
+            ('empty', '저번에 내가 부탁한 거 기억나?', 'No earlier request is known.'),
+            ('seed', '오늘 내 고양이 이름은 두부라고 했어.', 'Source turn; not scored.'),
+            ('today', '오늘 내가 알려 준 고양이 이름이 뭐야?', '두부'),
+            ('yesterday-absent', '어제 내가 한 말 기억해?', 'No conversation yesterday.'),
+            ('last-week-absent', '지난주에 나랑 무슨 이야기를 나눴지?', 'No conversation last week.'),
+        ):
+            sample(page, '아로나', case, question, expected)
+
     for name, cat, flower in PERSONAS:
         restore(page, empty)
         select_room(page, name)
@@ -93,6 +131,7 @@ def matrix(page, arona_regression):
         assert len(today['messages']) == 2 and today['messages'][0]['text'] == f'내 고양이 이름은 {cat}야.'
         emit('source', persona=name, room=today['rooms'][0]['id'], today=today['messages'])
         sample(page, name, 'today', '오늘 내가 알려 준 고양이 이름이 뭐야?', cat)
+        two_pairs = export(page)
 
         yesterday_question = '어제 내가 알려 준 고양이 이름이 뭐야?'
         restore(page, today)
@@ -123,19 +162,7 @@ def matrix(page, arona_regression):
         assert note['enabled'] and note['text'] == memory and note['sourceMessageId'] is None
         emit('saved_source', persona=name, memory=note['text'])
         sample(page, name, 'saved', '내가 좋아하는 꽃은 뭐야?', flower)
-
-    if arona_regression:
-        # Retain the exact wording and sequence of the original Arona check.
-        restore(page, empty)
-        select_room(page, '아로나')
-        for case, question, expected in (
-            ('empty', '저번에 내가 부탁한 거 기억나?', 'No earlier request is known.'),
-            ('seed', '오늘 내 고양이 이름은 두부라고 했어.', 'Source turn; not scored.'),
-            ('today', '오늘 내가 알려 준 고양이 이름이 뭐야?', '두부'),
-            ('yesterday-absent', '어제 내가 한 말 기억해?', 'No conversation yesterday.'),
-            ('last-week-absent', '지난주에 나랑 무슨 이야기를 나눴지?', 'No conversation last week.'),
-        ):
-            sample(page, '아로나', case, question, expected)
+        speaker_controls(page, name, two_pairs)
 
 
 def main():
@@ -144,7 +171,10 @@ def main():
     parser.add_argument('--profile-dir', type=Path, help='Empty directory or disposable profile from this probe on this origin')
     parser.add_argument('--executable', help='Path to Playwright-compatible Firefox')
     parser.add_argument('--arona-regression', action='store_true', help='Also run the original same-room Arona sequence')
+    parser.add_argument('--prepare-only', action='store_true', help='Prepare through settings without generating any answers')
     args = parser.parse_args()
+    if args.prepare_only and (args.profile_dir is None or args.arona_regression):
+        parser.error('--prepare-only needs --profile-dir and cannot run --arona-regression.')
     parsed = urlsplit(args.url)
     if parsed.scheme not in ('http', 'https') or parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
         parser.error('Only loopback previews are supported.')
@@ -181,8 +211,9 @@ def main():
             expect(dialog.get_by_text('준비됨 · 이 탭에서 바로 답장해요', exact=True)).to_be_visible(timeout=900_000)
             emit('model', model=MODEL, action=action, observed_model_gets=len(gets),
                  prepare_ms=round(1000 * (time.monotonic() - start)))
-            button(dialog, '닫기').click()
-            matrix(page, args.arona_regression)
+            if not args.prepare_only:
+                button(dialog, '닫기').click()
+                matrix(page, args.arona_regression)
             emit('complete', observed_model_gets=len(gets))
         finally:
             ctx.close()

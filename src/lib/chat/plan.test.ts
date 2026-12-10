@@ -342,6 +342,123 @@ describe("React chat to upstream Worker prompt boundary", () => {
       expect(plan.messages).toEqual([{ role: "user", content: question }]);
     },
   );
+  it("uses only the requested speaker's original KST-dated utterances for CPU recall", async () => {
+    const beforeMidnight = Date.parse("2026-12-01T14:59:00Z");
+    const afterMidnight = Date.parse("2026-12-01T15:01:00Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(afterMidnight);
+    try {
+      const query = "어제 내가 말한 배지 이름은 뭐였지?";
+      const original = {
+        ...message("original", "배지 이름은 잔물결이야."),
+        createdAt: beforeMidnight,
+      };
+      const recent = { ...original, id: "recent", text: "배지 이름은 파도야." };
+      const today = {
+        ...original,
+        id: "today",
+        text: query,
+        createdAt: afterMidnight,
+      };
+      const student = {
+        ...message("student", query, false),
+        speakerId: "Yuuka",
+        createdAt: beforeMidnight,
+      };
+      const script = {
+        ...original,
+        id: "script",
+        sourceKind: "script" as const,
+        text: query,
+      };
+      const edited = {
+        ...original,
+        id: "edited",
+        text: "배지 이름은 은하수야.",
+      };
+      const sources = [today, student, script, recent, edited, original];
+      const [base] = await store.memories();
+      const memo = (id: string, source: ChatMessage | null, text = query) => ({
+        ...base!,
+        roomId: "Yuuka",
+        id,
+        text,
+        sourceMessageId: source?.id ?? null,
+        sourceText: source?.text ?? null,
+        createdAt: afterMidnight,
+        updatedAt: afterMidnight,
+      });
+      const plan = await planChatPrompt(
+        {
+          memories: async () => [
+            memo("manual", null),
+            memo("wrong-date", today),
+            memo("wrong-speaker", student),
+            memo("scripted", script),
+            memo("edited-note", edited),
+            memo("already-visible", recent, recent.text),
+            memo("saved", original, original.text),
+            memo("same-source", original, original.text),
+          ],
+          sourceMessage: async (_, id) =>
+            sources.find((row) => row.id === id) ?? null,
+          searchRoom: async () =>
+            sources.map((message) => ({ message, score: 1 })),
+        },
+        "Yuuka",
+        query,
+        [
+          recent,
+          { ...student, id: "after-midnight-answer", createdAt: afterMidnight },
+        ],
+        "current",
+        undefined,
+        "wllama",
+      );
+
+      expect(plan.memories).toEqual([
+        { ...quote(original.id, original.text), daysAgo: 1 },
+      ]);
+      // The rejected edit does not suppress the source's actual words from search.
+      expect(plan.excerpts).toEqual([
+        { ...quote(edited.id, edited.text), daysAgo: 1 },
+      ]);
+      expect(plan.recall).toEqual([
+        { day: 1, role: "user", content: recent.text },
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("still retrieves a manual note and an edited note for an ordinary CPU memo lookup", async () => {
+    const query = "저장한 독서 모임 메모를 보여줘.";
+    const [base] = await store.memories();
+    const source = message("source", "모임은 두 시야.");
+    const plan = await planChatPrompt(
+      {
+        memories: async () => [
+          { ...base!, text: "독서 모임 메모: 내일 쉬는 날" },
+          {
+            ...base!,
+            id: "edited",
+            text: "독서 모임 메모: 세 시",
+            sourceMessageId: source.id,
+          },
+        ],
+        sourceMessage: async () => source,
+        searchRoom: async () => [],
+      },
+      "Arona",
+      query,
+      [],
+      "current",
+      undefined,
+      "wllama",
+    );
+    expect(plan.memories.map(({ kind }) => kind).sort()).toEqual([
+      "edited-note",
+      "user-confirmed",
+    ]);
+  });
   it.each(["litert", "wllama"] as const)(
     "preserves attribution and agrees with %s Worker assembly",
     async (engine) => {

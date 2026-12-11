@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from probe_browser_ai import MODELS, generate, open_room, rows
+from probe_multiturn import SCENARIOS
 
 MODEL = 'Midm-2.0-Mini-Instruct-Q4_0'
 DAY_MS = 86_400_000
@@ -175,6 +176,16 @@ def ordinary(page, cases, review):
     return failed
 
 
+def multiturn(page):
+    empty = empty_backup(page)
+    open_room(page)
+    for persona, turns in SCENARIOS.items():
+        restore(page, empty)
+        select_room(page, persona)
+        for case, question, expected in turns:
+            sample(page, persona, case, question, expected)
+
+
 def matrix(page, arona_regression):
     # Only one room exists at a time. No preceding answer can teach the model
     # to refuse, reveal the saved fact, or supply the other room's answer.
@@ -235,12 +246,15 @@ def main():
     parser.add_argument('--profile-dir', type=Path, help='Empty directory or disposable profile from this probe on this origin')
     parser.add_argument('--executable', help='Path to Playwright-compatible Firefox')
     parser.add_argument('--arona-regression', action='store_true', help='Also run the original same-room Arona sequence')
+    parser.add_argument('--multiturn', action='store_true', help='Run uninterrupted conversations for semantic review.')
     parser.add_argument('--ordinary', nargs='*', metavar='CASE',
                         help='Run isolated ordinary cases instead of the recall matrix (default: all): ' + ', '.join(ORDINARY))
     parser.add_argument('--review', action='store_true',
                         help='With --ordinary, read pass or fail: <reason> from stdin after each answer; fail the run on any failed case')
     parser.add_argument('--prepare-only', action='store_true', help='Prepare through settings without generating any answers')
     args = parser.parse_args()
+    if args.multiturn and (args.ordinary is not None or args.prepare_only or args.arona_regression or args.review):
+        parser.error('--multiturn cannot be combined with other probe modes.')
     if args.prepare_only and (args.profile_dir is None or args.arona_regression or args.ordinary is not None):
         parser.error('--prepare-only needs --profile-dir and cannot run probes.')
     if args.ordinary is not None:
@@ -287,7 +301,9 @@ def main():
             failed = []
             if not args.prepare_only:
                 button(dialog, '닫기').click()
-                if args.ordinary is None:
+                if args.multiturn:
+                    multiturn(page)
+                elif args.ordinary is None:
                     matrix(page, args.arona_regression)
                 else:
                     failed = ordinary(page, args.ordinary, args.review)
